@@ -2,7 +2,7 @@
 //   로보메이커스 캐드의 엔진 파일은 그대로 두고, 이 파일이 화면을 "Robofest 전용"으로 바꿉니다.
 //   · 열면 바로 로봇 시뮬레이터 (조립 화면으로 가는 버튼은 숨김)
 //   · 경기장 목록: Robofest 2027 Game · RoboPetCare + UMC 미지 미션 5종만
-//   · 블록 상자에서 AI 카메라 · 허스키렌즈 · ESP32 묶음 숨김, AI 카메라 칸 · 🎓 학습 버튼 숨김
+//   · 블록 상자에서 AI 카메라 · 게임패드 · 허스키렌즈 · ESP32 묶음 숨김, AI 카메라 칸 · 🎓 학습 버튼 숨김
 //   · 처음 열 때(저장된 로봇이 없을 때) RF Robot 을 불러옵니다
 //   · 머리말에 Vcc Deep Safari 연결
 (() => {
@@ -12,7 +12,7 @@
   const DEFAULT_MAT = 'rf27_jr';
   const ROBOT = 'classes/robofest27/RF Robot (5).ldr';
   // 블록 상자에서 숨기는 묶음 = 이 블록들로만 이루어진 묶음
-  const HIDE_BLOCK = /^(rm_ai_|spike_ai_|rm_husky_|rm_esp_|rm_eio_|rm_es_)/;
+  const HIDE_BLOCK = /^(rm_ai_|spike_ai_|rm_husky_|rm_esp_|rm_eio_|rm_es_|rm_pad_)/;
   const lang = () => { try { return window.__wb.lang(); } catch (e) { return 'ko'; } };
   const TITLE = { ko: ['Robofest 시뮬레이터', 'RoboPetCare · UMC · Vcc'], en: ['Robofest Simulator', 'RoboPetCare · UMC · Vcc'] };
 
@@ -67,6 +67,11 @@
       const types = c.map(x => x && x.type).filter(Boolean);
       if (types.length && types.every(t => HIDE_BLOCK.test(t))) { it.hide(); types.forEach(t => hidden.add(t)); }
     }
+    // 아래 묶음이 모두 숨겨져 혼자 남은 구분선도 숨김
+    const items = tb.getToolboxItems();
+    items.forEach((it, i) => { if (it.getContents || !it.getDiv) return;
+      const rest = items.slice(i + 1).some(x => x.getContents && (!x.isVisible || x.isVisible()));
+      const d = it.getDiv(); if (d) d.style.display = rest ? '' : 'none'; });
   }
 
   // ── 처음 열 때 RF Robot ──

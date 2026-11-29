@@ -34,7 +34,7 @@ MATS = ["rf27_jr", "rf27_sr"] + [f"umc{n}_{d}" for n in range(1, 6) for d in ("j
 # 독립판에 없어야 하는 것
 NO_GLOBALS = "__vla __bc __vlaviz __nnviz __trainModel __husky __real __overcam __othelloAI __line2 __cadx __mech __axes __backup".split()
 NO_SCRIPTS = "huskylens.js trainmodel.js line2.js nnviz.js vla.js bc.js vlaviz.js real.js overcam.js othelloai.js cadx.js cadmech.js axes.js backup.js".split()
-NO_BLOCK_PREFIX = ("rm_ai_", "spike_ai_", "rm_husky_", "rm_esp_", "rm_eio_", "rm_es_", "rm_vla_", "rm_nn_")
+NO_BLOCK_PREFIX = ("rm_ai_", "spike_ai_", "rm_husky_", "rm_esp_", "rm_eio_", "rm_es_", "rm_pad_", "rm_vla_", "rm_nn_")
 NO_BUTTONS = ["modeCad", "btnNew", "btnExport", "btnCards", "aiOnOff", "simTrain", "simExtLink", "loadedPop"]
 
 
@@ -328,7 +328,7 @@ async def t_excluded(env):
         check(not g["buttons"], f"뺀 버튼이 보임: {g['buttons']}")
         check(not g["blocks"], f"뺀 블록이 블록 상자에 있음: {g['blocks'][:5]}")
         check({"시작", "모터", "주행", "센서", "제어", "변수"} <= set(g["cats"]), f"기본 블록 묶음이 없음: {g['cats']}")
-        for word in ("AI 카메라", "허스키렌즈", "ESP32", "VLA", "조립카드"):
+        for word in ("AI 카메라", "게임패드", "허스키렌즈", "ESP32", "VLA", "조립카드"):
             check(word not in g["text"], f"화면에 '{word}' 글자가 보임")
         check(g["vcc"].endswith("/vcc.html"), "Vcc 연결이 없음")
         return f"블록 묶음 {len(g['cats'])}개"
@@ -372,7 +372,7 @@ async def t_lang(env):
                 h1: document.querySelector('header h1').firstChild.textContent, sim: document.body.classList.contains('sim') } }""" % VIS, [NO_BUTTONS, list(NO_BLOCK_PREFIX)])
             check(g["mats"] == MATS, f"{lang}: 경기장 목록 {len(g['mats'])}개")
             check(not g["buttons"] and not g["blocks"], f"{lang}: 다시 나타남 {g['buttons']} {g['blocks'][:3]}")
-            check(g["n"] >= 9 and g["sim"], f"{lang}: 블록 묶음 {g['n']}개 / sim {g['sim']}")
+            check(g["n"] == 9 and g["sim"], f"{lang}: 블록 묶음 {g['n']}개 / sim {g['sim']}")
             check(g["h1"].startswith("Robofest"), f"{lang}: 제목 {g['h1']}")
             out.append(g["h1"])
         check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
