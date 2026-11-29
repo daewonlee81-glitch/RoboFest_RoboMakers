@@ -716,7 +716,7 @@ async def t_landing(env):
             await pg.wait_for_function(f"window.__rfSim.ready && window.__rfSim.event === '{ev}'", timeout=120000)
             await pg.wait_for_timeout(800)
             await check_robot(pg, ev, f"종목 바꾸기 → {ev}")
-        # 블록을 고친 뒤(= 내 작업) UMC 로 가면 로봇·블록은 그대로, 경기장만 UMC
+        # 블록을 고친 뒤 다른 종목(UMC)으로 가도 그 종목의 로봇이 열림 (사용자 신고: 크롬에서 스모를 눌러도 게임 로봇이 나옴)
         await pg.evaluate("(() => { const ws = window.__wb.ws(); const b = ws.newBlock('rm_beep'); b.initSvg(); b.render(); const s = ws.getTopBlocks(true)[0]; let last = s; while (last.getNextBlock()) last = last.getNextBlock(); last.nextConnection.connect(b.previousConnection); })()")
         await pg.wait_for_timeout(600)
         n0 = await pg.evaluate("window.__wb.ws().getAllBlocks(false).length")
@@ -724,13 +724,33 @@ async def t_landing(env):
         await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'umc'", timeout=120000)
         g = await pg.evaluate("({mats: window.__rfSim.mats(), name: window.__cad.model.name, mat: window.__umc.mat().key, n: window.__wb.ws().getAllBlocks(false).length})")
         check(g["mats"] == EV_MATS["umc"] and g["mat"] == "umc2_jr", f"UMC 경기장: {g}")
-        check(g["name"] == "RF Robot" and g["n"] == n0, f"고친 블록·로봇이 바뀌어 버림: {g} (블록 {n0}개였음)")
-        # 뒤로 가기 = 이전 종목, 한 번 더 = 종목 선택
+        await check_robot(pg, "umc", "블록을 고친 뒤 UMC")
+        # 고친 블록이 남은 채로 보틀스모 → BS Robot
+        await pg.evaluate("window.__rfSim.enter('bs')")
+        await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'bs'", timeout=120000)
+        await check_robot(pg, "bs", "블록을 고친 뒤 보틀스모")
+        # 뒤로 가기 두 번 = 게임: 게임 로봇과 게임에서 고쳐 둔 블록이 그대로 돌아옴
+        await pg.go_back(); await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'umc'", timeout=120000)
         await pg.go_back(); await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'game'", timeout=120000)
         check(await pg.evaluate("window.__rfSim.mats()") == EV_MATS["game"], "뒤로 가기: 게임 경기장이 아님")
-        await pg.go_back(); await pg.wait_for_timeout(800)
+        await check_robot(pg, "game", "다시 게임")
+        n1 = await pg.evaluate("({n: window.__wb.ws().getAllBlocks(false).length, beep: window.__wb.ws().getAllBlocks(false).some(b => b.type === 'rm_beep')})")
+        check(n1["n"] == n0 and n1["beep"], f"게임에서 고친 블록이 돌아오지 않음: {n1} (블록 {n0}개였음)")
+        # 새로 고침해도 게임 로봇 · 고친 블록 그대로
+        await pg.reload(); await pg.wait_for_function("window.__rfSim && window.__rfSim.ready && window.__rfSim.event === 'game'", timeout=240000); await pg.wait_for_timeout(800)
+        await check_robot(pg, "game", "새로 고침")
+        n1 = await pg.evaluate("window.__wb.ws().getAllBlocks(false).length")
+        check(n1 == n0, f"새로 고침 뒤 블록: {n1} (블록 {n0}개였음)")
+        # 예전 판(종목에 들어가도 로봇을 안 바꾸던 판)의 표시가 남은 브라우저에서도 스모 = BS Robot
+        await pg.evaluate("localStorage.setItem('rfsim.auto', JSON.stringify({file: 'classes/robofest27/RF Robot (5).ldr', sig: 'RF Robot|146|787'}))")
+        await pg.evaluate("window.__rfSim.enter('bs')")
+        await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'bs'", timeout=120000)
+        await check_robot(pg, "bs", "예전 표시가 남은 브라우저에서 보틀스모")
+        await pg.evaluate("window.__rfSim.enter('game')")
+        await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'game'", timeout=120000)
+        await pg.evaluate("document.querySelector('#rfHome').click()"); await pg.wait_for_timeout(800)
         g = await pg.evaluate(L)
-        check(g["vis"] and g["ev"] is None, f"뒤로 가기: 종목 선택이 아님 {g}")
+        check(g["vis"] and g["ev"] is None, f"← 종목 선택: 종목 선택이 아님 {g}")
         # 5개 언어: 첫 화면의 언어 고르기로 바꾸면 종목 이름 · 안내 문구 · 머리말 · 보틀스모 점수판과 규정 요약이 모두 그 언어로
         g = await pg.evaluate("({opts: [...document.querySelectorAll('#rfLang option')].map(o => o.value), notice: document.querySelector('.rfl-notice').textContent, mail: (document.querySelector('.rfl-notice a') || {}).href})")
         check(g["opts"] == ["ko", "en", "ja", "zh", "es"], f"첫 화면 언어 목록: {g['opts']}")
@@ -786,7 +806,7 @@ async def t_landing(env):
         check(g["w"] <= 400 and g["cols"] == 2 and g["ok"], f"좁은 화면 첫 화면: {g}")
     finally:
         await env.close(pg)
-    return "4개 종목 · 입장 · 종목 오가기(로봇 확인) · 내 로봇 유지 · 5개 언어 · 안내 문구 · 수업 도면 비밀번호 없음"
+    return "4개 종목 · 입장 · 종목 오가기(로봇 확인) · 블록을 고친 뒤 종목 바꾸기 · 종목별 블록 기억 · 예전 표시 · 5개 언어 · 안내 문구 · 수업 도면 비밀번호 없음"
 
 
 @test("import-my-robot")
@@ -830,11 +850,17 @@ async def t_import(env):
         h = await pg.evaluate(ST)
         check(h["mat"] == "bs27_tt", f"보틀스모 안에서는 경기장이 보틀스모여야 함: {h['mat']}")
         check("rm_motor_run_for" in h["types"] and h["n"] == 4, f"파일의 프로그램이 열리지 않음: {h['n']} {h['types']}")
-        # 4-1. 종목을 바꿔도 내 로봇 그대로
+        # 4-1. 다른 종목(UMC)에는 그 종목의 로봇, 돌아오면(보틀스모) 거기서 불러온 내 로봇과 블록이 그대로
         await pg.evaluate("window.__rfSim.enter('umc')")
         await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'umc'", timeout=120000)
+        await check_robot(pg, "umc", "내 로봇을 불러온 뒤 UMC")
+        await pg.evaluate("window.__rfSim.enter('bs')")
+        await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'bs'", timeout=120000)
+        await pg.wait_for_timeout(1500)
         k = await pg.evaluate(ST)
-        check(k["name"] == "RF Robot" and k["parts"] == 146 and k["n"] == 4 and k["mat"] == "umc2_jr", f"종목을 바꾸니 내 로봇이 바뀜: {k['name']} {k['parts']} {k['n']} {k['mat']}")
+        check(k["name"] == "RF Robot" and k["parts"] == 146 and k["n"] == 4 and k["mat"] == "bs27_tt" and k["cad"], f"보틀스모로 돌아오니 내 로봇이 아님: {k['name']} {k['parts']} {k['n']} {k['mat']}")
+        await pg.evaluate("window.__rfSim.enter('umc')")
+        await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'umc'", timeout=120000)
         # 4-2. 프로그램만 든 파일(예제 도면) — 기본 로봇 + 그 프로그램 + 그 경기장
         await pg.set_input_files("#fileIn", str(ROOT / "classes" / "UMC 예제" / "2 사다리 세기 (주니어).ldr"))
         await pg.wait_for_function("window.__cad.model.name.includes('사다리') && (window.__rfSim.lastMsg || '').includes('사다리')", timeout=60000)

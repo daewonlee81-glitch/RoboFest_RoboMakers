@@ -123,11 +123,13 @@
   }
   let appReady = false, applying = null;
   function showLanding(push) {
+    saveProg();
     EVENT = null; window.__rfSim.event = null; if (push !== undefined) setUrl(null, push);
     landing().hidden = false; document.title = TITLE();
   }
   function enter(ev, push) {
     if (!EVENTS[ev] || EVENTS[ev].href) return;
+    if (EVENT && EVENT !== ev) saveProg();
     EVENT = ev; window.__rfSim.event = ev; window.__rfSim.ready = false; setUrl(ev, !!push);
     const el = $('#rfLanding'); if (el) el.hidden = true;
     if (appReady) applying = (applying || Promise.resolve()).then(() => applyEvent(ev)).catch(() => { });
@@ -208,37 +210,61 @@
   // ── 종목의 기본 로봇 ──
   //   로봇이 없거나, 지금 로봇이 "다른 종목에 들어갈 때 자동으로 열린 뒤 손대지 않은 것"이면 이 종목의 기본 로봇(프로그램 포함)을 엽니다.
   //   내 로봇을 열었거나 블록을 고쳤으면 그대로 둡니다 (기본 로봇은 📥 수업 도면에서 열 수 있음).
-  const AUTO_KEY = 'rfsim.auto';
-  // 자동으로 연 로봇을 "손대지 않았는지" 알아보는 표시: 모델 이름 · 부품 수 · 블록 내용(종류와 값 — 자리·번호는 빼고)
-  const progSig = () => { try { const M = window.__cad.model, ws = window.__wb.ws(); let h = 2166136261;
-      for (const b of ws.getAllBlocks(true)) { let t = b.type; for (const inp of b.inputList) for (const f of inp.fieldRow) if (f.name) t += '=' + f.getValue(); for (const c of t) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } }
-      return M.name + '|' + (M.parts || []).length + '|' + ws.getAllBlocks(false).length + '|' + (h >>> 0).toString(36); } catch (e) { return ''; } };
-  const getAuto = () => { try { return JSON.parse(localStorage.getItem(AUTO_KEY) || 'null'); } catch (e) { return null; } };
-  const setAuto = v => { try { localStorage.setItem(AUTO_KEY, JSON.stringify(v)); } catch (e) { } };
+  // ── 종목마다 따로 기억하는 로봇과 블록 ──
+  //   'rfsim.ev.<종목>' = { ldr: 그 종목에서 불러온 내 로봇의 LDraw 글 | null(= 그 종목의 기본 로봇), name, prog: 블록 }
+  //   'rfsim.cur'      = 지금 앱에 열려 있는(자동 저장된) 로봇이 어느 종목의 어떤 로봇인지 — 새로 고침 뒤 같은 로봇이면 다시 불러오지 않음
+  //   종목에 들어가면 늘 그 종목의 로봇(기본 또는 내 로봇)과 그 종목에서 쓰던 블록이 열립니다. (예전: 블록을 고쳤으면 로봇을 바꾸지 않아
+  //   보틀스모를 눌러도 게임 로봇이 남았음)
+  const EVK = ev => 'rfsim.ev.' + ev, CURK = 'rfsim.cur';
+  const getJ = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } };
+  const setJ = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+  const evRec = ev => getJ(EVK(ev)) || { ldr: null, name: '', prog: null };
+  const hashText = t => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + t.length; };
+  const robotKey = (ev, rec) => (rec && rec.ldr ? 'custom:' + ev + ':' + hashText(rec.ldr) : 'default:' + ev);
+  try { localStorage.removeItem('rfsim.auto'); } catch (e) { }                     // 예전 방식의 표시는 버림
+  function saveProg(ev) {
+    ev = ev || EVENT; if (!ev || !window.__rfSim.ready) return;                      // 종목에 들어가는 중(로봇을 바꾸는 중)에는 저장하지 않음
+    try { const ws = window.__wb.ws(); if (!ws.getAllBlocks(false).length) return; const r = evRec(ev); r.prog = window.Blockly.serialization.workspaces.save(ws); setJ(EVK(ev), r); } catch (e) { }
+  }
+  // 지금 모델을 LDraw 글로 (앱의 ".ldr 텍스트" 창과 같은 글 — 버튼은 숨겨 두었지만 눌러서 읽음)
+  function modelText() {
+    const b = $('#btnExport'), ta = $('#dlgText'), dlg = $('#exportDlg'); if (!b || !ta) return null;
+    try { const ws = window.__wb.ws(); if (ws.getAllBlocks(false).length) window.__cad.model.program = window.Blockly.serialization.workspaces.save(ws); } catch (e) { }
+    try { b.click(); const t = ta.value; if (dlg) dlg.hidden = true; return t && t.length ? t : null; } catch (e) { return null; }
+  }
+  // 내 로봇을 불러왔을 때: 이 종목의 로봇으로 기억
+  function rememberMine() {
+    if (!EVENT) return;
+    const t = modelText(); if (!t) return;
+    const r = evRec(EVENT); r.ldr = t; r.name = window.__cad.model.name || '';
+    try { r.prog = window.Blockly.serialization.workspaces.save(window.__wb.ws()); } catch (e) { }
+    if (!setJ(EVK(EVENT), r)) { r.ldr = null; setJ(EVK(EVENT), r); }                // 저장 공간이 모자라면 로봇은 이번에만 (블록은 기억)
+    else setJ(CURK, { ev: EVENT, key: robotKey(EVENT, r) });
+  }
+  // 종목에 들어갈 때: 이 종목의 로봇을 엶. 이미 열려 있으면(새로 고침 등) 다시 열지 않음. 돌려주는 값: { prog: 넣을 블록 | null } 또는 false(그대로)
   async function robot(ev) {
-    const file = EVENTS[ev] && EVENTS[ev].robot; if (!file) return false;
+    const def = EVENTS[ev] && EVENTS[ev].robot; if (!def) return false;
     let M; try { M = window.__cad.model; } catch (e) { return false; }
     if (!M) return false;
-    const auto = getAuto(), empty = !(M.parts || []).length;
-    if (!empty) {
-      if (!auto || auto.sig !== progSig()) return false;      // 내 로봇 또는 고친 프로그램 → 그대로
-      if (auto.file === file) return false;                   // 이미 이 종목의 기본 로봇
-    }
+    const rec = evRec(ev), want = robotKey(ev, rec), cur = getJ(CURK);
+    if (cur && cur.key === want && ((M.parts || []).length || M.program)) return { prog: rec.prog || null, same: true };
     const inp = $('#fileIn'); if (!inp || typeof DataTransfer !== 'function') return false;
     try {
-      const r = await fetch(file.split('/').map(encodeURIComponent).join('/'), { cache: 'no-cache' }); if (!r.ok) return false;
-      const before = M, text = await r.text();
+      let text = rec.ldr, fname = (rec.name || 'my robot') + '.ldr';
+      if (!text) { const r = await fetch(def.split('/').map(encodeURIComponent).join('/'), { cache: 'no-cache' }); if (!r.ok) return false; text = await r.text(); fname = def.split('/').pop(); }
+      const before = M;
       expectParts = countParts(text);
-      let prog = null;                                        // 도면에 든 블록 프로그램 (0 !MSCAD program <base64 JSON>)
-      try { const m = /^0 !MSCAD program (\S+)/m.exec(text); if (m) prog = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1]), c => c.charCodeAt(0)))); } catch (e) { }
-      const dt = new DataTransfer(); dt.items.add(new File([text], file.split('/').pop(), { type: 'text/plain' }));
+      const prog = rec.prog || progOf(text);                // 이 종목에서 쓰던 블록, 없으면 도면에 든 프로그램
+      const dt = new DataTransfer(); dt.items.add(new File([text], fname, { type: 'text/plain' }));
       autoLoading = true;
       inp.files = dt.files; { const e = new Event('change', { bubbles: true }); e.__rfOK = true; inp.dispatchEvent(e); }
-      for (let i = 0; i < 200 && window.__cad.model === before; i++) await new Promise(f => setTimeout(f, 50));   // 프로그램만 든 예제 도면은 부품이 0개
-      await new Promise(f => setTimeout(f, 600));
+      for (let i = 0; i < 200 && window.__cad.model === before; i++) await sleep(50);   // 프로그램만 든 예제 도면은 부품이 0개
+      await sleep(600);
+      setJ(CURK, { ev, key: want });
       return { prog };
     } catch (e) { return false; /* 오프라인 등 — 지금 로봇으로 계속 */ }
   }
+
 
   function sim() { try { if (!document.body.classList.contains('sim')) window.__wb.enterSim(); } catch (e) { } }
 
@@ -351,6 +377,7 @@
       await new Promise(f => setTimeout(f, 300));
       mats(); if (EVENT) pickDefault(); toolbox();
       if (mine && pending) { const st = pending.prog || pending.keep; pending = null; if (st) { try { putBlocks(st); } catch (e) { } } }
+      if (mine && EVENT && window.__rfSim.ready) rememberMine();
       if (mine && !seenParts) say(pick(UI.progOnly).replace('{0}', cad.model.name || ''));
       else if (mine) { let warn = ''; try { const q = window.__umc.robot(); if (!q || !q.fromCad || !q.left || !q.right) warn = pick(UI.noWheels); } catch (e) { }
         say(pick(UI.imported).replace('{0}', cad.model.name || '').replace('{1}', seenParts) + warn); }
@@ -365,6 +392,7 @@
     // 0.4초마다 도는 watch 가 마침 돌고 있으면(첫 화면에서 들어올 때) 끝나기를 기다렸다가, 새 로봇으로 한 번 더 확실히 만듦.
     // (기다리지 않으면 watch() 가 '바쁨'으로 그냥 돌아와, 로봇이 덜 만들어진 채 준비 끝으로 넘어갔음)
     for (let i = 0; i < 3000 && busy; i++) await sleep(50);
+    if (ev !== EVENT) return;
     { let done = false; try { const c = window.__cad; done = seenModel === c.model && seenParts === (c.model.parts || []).length && builtObjs === seenParts && c.objs.size === seenParts; } catch (e) { }
       if (!done) { seenModel = null; await watch(); } }                          // 이미 이 로봇으로 만들어져 있으면 다시 만들지 않음
     for (let i = 0; i < 3000 && busy; i++) await sleep(50);
@@ -374,8 +402,7 @@
     await new Promise(f => setTimeout(f, 300));
     // 도면의 프로그램을 블록 창에 확실히 넣음 (앱을 막 연 직후에는 앱이 기본 예제 블록으로 덮어쓰는 일이 있음)
     if (loaded && loaded.prog) { try { putBlocks(loaded.prog); } catch (e) { } }
-    if (loaded) setAuto({ file: EVENTS[ev].robot, sig: progSig() });
-    if (ev === EVENT) window.__rfSim.ready = true;
+    if (ev === EVENT) { window.__rfSim.ready = true; if (!loaded || !loaded.same) saveProg(ev); }
   }
 
   async function start() {
@@ -384,6 +411,8 @@
     const h = $('header h1'); if (h) new MutationObserver(() => header()).observe(h, { childList: true, characterData: true, subtree: true });
     const ls = $('#langSel'); if (ls) ls.addEventListener('change', () => setTimeout(() => { header(); mats(); toolbox(); const el = $('#rfLanding'); if (el && !el.hidden) landing(); }, 0));
     sim(); toolbox(); guardBlocks();
+    { let t = 0; try { window.__wb.ws().addChangeListener(e => { if (e && e.isUiEvent) return; clearTimeout(t); t = setTimeout(() => saveProg(), 800); }); } catch (e) { } }
+    window.addEventListener('pagehide', () => saveProg());
     appReady = true; { const el = $('#rfLanding'); if (el && !el.hidden) landing(); }
     window.__rfSim.loaded = true;
     if (EVENT) await applyEvent(EVENT);
