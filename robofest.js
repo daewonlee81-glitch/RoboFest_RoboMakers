@@ -214,7 +214,7 @@
     await new Promise(f => setTimeout(f, 300));
     // 도면의 프로그램을 블록 창에 확실히 넣음 (앱을 막 연 직후에는 앱이 기본 예제 블록으로 덮어쓰는 일이 있음)
     if (loaded && loaded.prog) { try { const B = window.Blockly, ws = window.__wb.ws(); B.Events.disable(); try { ws.clear(); B.serialization.workspaces.load(loaded.prog, ws); } finally { B.Events.enable(); }
-      try { ws.clearUndo(); ws.scrollCenter(); } catch (e) { } window.__wb.save(); } catch (e) { } }
+      try { ws.clearUndo(); if (ws.zoomToFit) { ws.zoomToFit(); if (ws.scale > 1) { ws.setScale(1); ws.scrollCenter(); } } else ws.scrollCenter(); } catch (e) { } window.__wb.save(); } catch (e) { } }
     if (loaded) setAuto({ file: EVENTS[ev].robot, sig: progSig() });
     if (ev === EVENT) window.__rfSim.ready = true;
   }
