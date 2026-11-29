@@ -260,8 +260,8 @@
       lastW = want; lastH = have;
       const known = expect == null || want === expect || now - t0 > 15000;        // 15초가 지나면 세어 둔 수와 달라도 넘어감
       if (known && have === want && now - tW >= 500) return true;
-      if (known && now - tAny >= 8000) return false;                            // 8초 동안 그대로 (라이브러리에 없는 부품 등)
-      if (now - t0 > 90000) return false;
+      if (known && now - tAny >= 20000) return false;                           // 20초 동안 그대로 (라이브러리에 없는 부품 등) — 그 뒤에 마저 만들어지면 watch 가 다시 만듦
+      if (now - t0 > 120000) return false;
       await sleep(40);
     }
   }
@@ -322,6 +322,15 @@
     const M = cad && cad.model; if (!M) return;
     const n = (M.parts || []).length;
     if (M === seenModel && n === seenParts) {
+      // 느린 기기: 시뮬레이터 로봇을 만든 뒤에야 부품 그림이 마저 만들어졌으면(그림 수 = 부품 수가 됨) 로봇을 한 번 다시 만듦.
+      // 다시 열 때 앱이 model.program 을 블록 창에 넣으므로, 먼저 지금 블록을 model.program 에 맞춰 둠(블록이 예전 것으로 돌아가지 않게).
+      const have = cad.objs ? cad.objs.size : 0;
+      if (n > 0 && have === n && builtObjs !== n) {
+        let run = false; try { run = !!cad.ext.simRunning; } catch (e) { }
+        if (!run) { builtObjs = n;
+          try { const ws = window.__wb.ws(); if (ws.getAllBlocks(false).length) M.program = window.Blockly.serialization.workspaces.save(ws); } catch (e) { }
+          try { window.__wb.enterSim(); } catch (e) { } mats(); if (EVENT) pickDefault(); toolbox(); }
+      }
       return;
     }
     try { if (cad.ext.simRunning) return; } catch (e) { }
@@ -349,10 +358,10 @@
     const loaded = await robot(ev);
     // 0.4초마다 도는 watch 가 마침 돌고 있으면(첫 화면에서 들어올 때) 끝나기를 기다렸다가, 새 로봇으로 한 번 더 확실히 만듦.
     // (기다리지 않으면 watch() 가 '바쁨'으로 그냥 돌아와, 로봇이 덜 만들어진 채 준비 끝으로 넘어갔음)
-    for (let i = 0; i < 1800 && busy; i++) await sleep(50);
+    for (let i = 0; i < 3000 && busy; i++) await sleep(50);
     { let done = false; try { const c = window.__cad; done = seenModel === c.model && seenParts === (c.model.parts || []).length && builtObjs === seenParts && c.objs.size === seenParts; } catch (e) { }
       if (!done) { seenModel = null; await watch(); } }                          // 이미 이 로봇으로 만들어져 있으면 다시 만들지 않음
-    for (let i = 0; i < 1800 && busy; i++) await sleep(50);
+    for (let i = 0; i < 3000 && busy; i++) await sleep(50);
     if (ev !== EVENT) return;
     sim(); mats();
     pickDefault(); toolbox();
