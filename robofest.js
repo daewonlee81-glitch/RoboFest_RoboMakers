@@ -260,7 +260,9 @@
       lastW = want; lastH = have;
       const known = expect == null || want === expect || now - t0 > 15000;        // 15초가 지나면 세어 둔 수와 달라도 넘어감
       if (known && have === want && now - tW >= 500) return true;
-      if (known && now - tAny >= 20000) return false;                           // 20초 동안 그대로 (라이브러리에 없는 부품 등) — 그 뒤에 마저 만들어지면 watch 가 다시 만듦
+      // 그대로 멈춰 있으면 포기(라이브러리에 없는 부품 등): 부품 수를 아는 파일은 45초, 모르면 20초. 그 뒤에 마저 만들어지면 watch 가 다시 만듦.
+      // (RF Robot 은 느린 컴퓨터에서 118/146 에서 10초 넘게 멈췄다가 이어지는 일이 있었음 — 그때 로봇을 만들면 팔·받침판·센서 포트가 틀림)
+      if (known && now - tAny >= (expect != null && want === expect ? 45000 : 20000)) return false;
       if (now - t0 > 120000) return false;
       await sleep(40);
     }
