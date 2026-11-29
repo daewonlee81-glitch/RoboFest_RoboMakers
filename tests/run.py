@@ -737,6 +737,8 @@ async def t_landing(env):
         check("물리엔진은 실제와 다릅니다" in g["notice"] and g["mail"] == "mailto:robot-league@naver.com", f"안내 문구: {g}")
         t = await pg.evaluate("document.querySelector('#rfLanding').innerText")
         check("SSMaker의 이준기 대표님의 의뢰로 제작" in t and "내 로봇 불러오기" in t, f"제작 안내·불러오기 안내: {t[-200:]}")
+        sl = await pg.evaluate("(() => { const e = document.querySelector('.rfl-slow'); return e ? [e.textContent, e.offsetHeight > 0, e.getBoundingClientRect().top < innerHeight] : null; })()")
+        check(sl and "PC 성능에 따라" in sl[0] and "오래 걸릴 수 있습니다" in sl[0] and sl[1] and sl[2], f"로딩 안내가 첫 화면에 보이지 않음: {sl}")
         WANT = {"en": (["Robofest Game", "BottleSumo", "UMC (examples)", "VCC (example)"], "Enter", "physics engine", "← Events", "Start Task", "Seeding order", "facing"),
                 "ja": (["Robofest ゲーム", "ボトル相撲", "UMC (例)", "VCC (例)"], "入場", "物理エンジン", "← 種目選択", "スタート課題", "順位(シード)の基準", "向き"),
                 "zh": (["Robofest 比赛", "瓶子相扑", "UMC (示例)", "VCC (示例)"], "进入", "物理引擎", "← 选择项目", "出发任务", "排名(种子)依据", "朝"),
@@ -746,6 +748,8 @@ async def t_landing(env):
             await pg.select_option("#rfLang", lg); await pg.wait_for_timeout(1300)
             g = await pg.evaluate("({names: [...document.querySelectorAll('#rfLanding .rfl-name')].map(e => e.textContent), go: document.querySelector('.rfl-go').textContent, notice: document.querySelector('.rfl-notice').textContent, cur: document.querySelector('#rfLang').value, title: document.title, sub: document.querySelector('.rfl-sub').textContent})")
             check(g["names"] == names and go in g["go"] and phys in g["notice"] and "robot-league@naver.com" in g["notice"] and g["cur"] == lg, f"{lg} 첫 화면: {g}")
+            sl = await pg.evaluate("document.querySelector('.rfl-slow').textContent")
+            check(sl.startswith("⏳") and len(sl) > 20 and (lg == "ko") == ("PC 성능에 따라" in sl), f"{lg} 로딩 안내: {sl}")
             await pg.evaluate("document.querySelector('#rfLanding .rfl-card[data-ev=bs]').click()")
             await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'bs'", timeout=120000)
             await pg.wait_for_timeout(600)

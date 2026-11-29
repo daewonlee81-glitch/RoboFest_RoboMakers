@@ -49,6 +49,9 @@
     open: { ko: '🤖 내 로봇 불러오기', en: '🤖 Import my robot', ja: '🤖 自分のロボットを読み込む', zh: '🤖 导入我的机器人', es: '🤖 Importar mi robot' },
     openTip: { ko: '직접 만든 .ldr / .mpd / .zip 로봇 파일을 불러옵니다 (창에 끌어다 놓아도 됩니다). 파일에 블록 프로그램이 들어 있으면 함께 열리고, 없으면 지금 블록을 그대로 씁니다.', en: 'Import a robot you built (.ldr / .mpd / .zip — you can also drop the file on the window). A block program in the file is opened too; otherwise your current blocks are kept.',
       ja: '自分で作った .ldr / .mpd / .zip のロボットファイルを読み込みます(ウィンドウにドロップしてもかまいません)。ファイルにブロックプログラムがあれば一緒に開き、なければ今のブロックをそのまま使います。', zh: '导入自己制作的 .ldr / .mpd / .zip 机器人文件(也可以拖放到窗口)。文件中有积木程序时会一并打开，没有则保留当前积木。', es: 'Importa un robot hecho por ti (.ldr / .mpd / .zip; también puedes soltar el archivo en la ventana). Si el archivo trae un programa de bloques se abre también; si no, se conservan los bloques actuales.' },
+    // 안내 문구 (사용자 지정): PC 에 따라 로딩이 오래 걸릴 수 있음
+    slow: { ko: '⏳ PC 성능에 따라 처음 불러오기와 종목 입장(로봇 불러오기)에 시간이 오래 걸릴 수 있습니다. 잠시 기다려 주세요.', en: '⏳ Depending on your computer, the first load and entering an event (loading the robot) can take a while. Please wait a moment.',
+      ja: '⏳ お使いのPCによっては、最初の読み込みや種目への入場(ロボットの読み込み)に時間がかかることがあります。しばらくお待ちください。', zh: '⏳ 根据电脑性能，首次加载和进入项目(加载机器人)可能需要较长时间，请稍候。', es: '⏳ Según tu ordenador, la primera carga y la entrada a una prueba (carga del robot) pueden tardar un poco. Espera un momento, por favor.' },
     importHint: { ko: '직접 만든 로봇(.ldr)은 종목에 입장한 뒤 "🤖 내 로봇 불러오기"로 불러옵니다.', en: 'To use a robot you built (.ldr), enter an event and press "🤖 Import my robot".', ja: '自分で作ったロボット(.ldr)は、種目に入場してから「🤖 自分のロボットを読み込む」で読み込みます。', zh: '自己制作的机器人(.ldr)请在进入项目后用“🤖 导入我的机器人”导入。', es: 'Para usar un robot hecho por ti (.ldr), entra en una prueba y pulsa «🤖 Importar mi robot».' },
     imported: { ko: '내 로봇 "{0}"을(를) 불러왔습니다 (부품 {1}개) — 포트는 오른쪽 "포트 연결"에서 확인하세요', en: 'Imported your robot "{0}" ({1} parts) — check the ports under "Port connections" on the right', ja: '自分のロボット「{0}」を読み込みました(部品{1}個) — ポートは右側の「ポート接続」で確認してください', zh: '已导入你的机器人“{0}”(零件{1}个) — 请在右侧的“端口连接”中确认端口', es: 'Robot «{0}» importado ({1} piezas): revisa los puertos en «Conexión de puertos», a la derecha' },
     progOnly: { ko: '프로그램 파일 "{0}"을(를) 열었습니다 — 로봇 모형이 없어 기본 로봇으로 움직입니다', en: 'Opened the program file "{0}" — it has no robot model, so the default robot is used', ja: 'プログラムファイル「{0}」を開きました — ロボットモデルがないため既定のロボットで動きます', zh: '已打开程序文件“{0}” — 其中没有机器人模型，将使用默认机器人', es: 'Archivo de programa «{0}» abierto: no trae modelo de robot, así que se usa el robot por defecto' },
@@ -77,9 +80,10 @@
 #rfLanding .rfl-name{font-size:18px;font-weight:600}
 #rfLanding .rfl-desc{font-size:13px;color:var(--muted,#5f6c7b);line-height:1.45;flex:1}
 #rfLanding .rfl-go{align-self:flex-start;background:var(--accent,#0b7fab);color:var(--accent-fg,#fff);border-radius:7px;padding:6px 14px;font-size:13px;font-weight:500}
-#rfLanding .rfl-lang{margin-top:20px;min-height:30px}
+#rfLanding .rfl-lang{margin-top:14px;min-height:30px}
 #rfLanding .rfl-lang select{font:inherit;font-size:13px;padding:4px 8px;border:1px solid var(--line,#d5dbe2);border-radius:6px;background:var(--panel,#fff);color:inherit}
 #rfLanding .rfl-notice,#rfLanding .rfl-import,#rfLanding .rfl-credit{margin-top:6px}
+#rfLanding .rfl-slow{margin-top:18px;max-width:1040px;width:100%;box-sizing:border-box;text-align:center;font-size:13.5px;line-height:1.5;color:var(--warn,#b26a00);background:var(--warn-soft,#fff0d6);border-radius:8px;padding:8px 12px}
 #rfLanding .rfl-notice a{color:var(--accent,#0b7fab)}
 #rfLanding .rfl-foot{margin-top:12px;font-size:12px;color:var(--muted,#5f6c7b);text-align:center;max-width:720px;line-height:1.5}
 @media (max-width:900px){#rfLanding .rfl-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -97,7 +101,7 @@
       Object.keys(EVENTS).map(ev => { const [n, d] = tx(ev), e = EVENTS[ev];
         const inner = `<span class="rfl-ico" aria-hidden="true">${ICON[ev]}</span><span class="rfl-name">${n}</span><span class="rfl-desc">${d}</span><span class="rfl-go">${pick(UI.enter)} →</span>`;
         return e.href ? `<a class="rfl-card" role="tab" data-ev="${ev}" href="${e.href}">${inner}</a>` : `<button type="button" class="rfl-card" role="tab" data-ev="${ev}">${inner}</button>`; }).join('') +
-      `</div><div class="rfl-lang"></div><div class="rfl-foot">${pick(UI.foot)}</div>` +
+      `</div><div class="rfl-slow">${pick(UI.slow)}</div><div class="rfl-lang"></div><div class="rfl-foot">${pick(UI.foot)}</div>` +
       `<div class="rfl-foot rfl-import">${pick(UI.importHint)}</div>` +
       `<div class="rfl-foot rfl-notice">${pick(UI.notice).replace('{mail}', `<a href="mailto:${MAIL}">${MAIL}</a>`)}</div>` +
       `<div class="rfl-foot rfl-credit">${pick(UI.credit)}</div>`;
