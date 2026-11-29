@@ -15,7 +15,7 @@
     bs: { mats: k => k === 'bs27_tt', mat: 'bs27_tt', robot: 'classes/bottlesumo/BS Robot.ldr',
       ko: ['보틀스모', 'BottleSumo 2027 타임 트라이얼 — 병 5개 밀어내기'], en: ['BottleSumo', 'BottleSumo 2027 Time Trial — push 5 bottles off'],
       ja: ['ボトル相撲', 'BottleSumo 2027 タイムトライアル — ボトル5本を押し出す'], zh: ['瓶子相扑', 'BottleSumo 2027 计时赛 — 推下5个瓶子'], es: ['BottleSumo', 'BottleSumo 2027 contrarreloj — empuja 5 botellas'] },
-    umc: { mats: k => /^umc\d+_(jr|sr)$/.test(k), mat: 'umc3_jr', robot: 'classes/UMC 예제/3 컵 밀기 (주니어).ldr',
+    umc: { mats: k => /^umc\d+_(jr|sr)$/.test(k), mat: 'umc2_jr', robot: 'classes/umc/UMC Robot.ldr',   // 보틀스모와 같은 로봇(사용자 지정) + 사다리 세기(주니어) 프로그램
       ko: ['UMC (예시)', '미지 미션 챌린지 연습 5종 — 당일 공개 미션 예시'], en: ['UMC (examples)', 'Unknown Mission Challenge — 5 practice missions'],
       ja: ['UMC (例)', '未知ミッションチャレンジ練習5種 — 当日発表ミッションの例'], zh: ['UMC (示例)', '未知任务挑战练习5种 — 当天公布任务的示例'], es: ['UMC (ejemplos)', 'Desafío de misión desconocida — 5 misiones de práctica'] },
     vcc: { href: 'vcc.html',

@@ -13,7 +13,7 @@ Robofest 연습용 로봇 시뮬레이터입니다. 로보메이커스 캐드(mi
 |---|---|---|---|
 | **Robofest 게임** | `?event=game` | Robofest 2027 Game · RoboPetCare (주니어 · 시니어) — 점수판, 🎲 새 배치, 📖 단계별 설명(RF Robot 풀이와 Pybricks 코드) | RF Robot |
 | **보틀스모** | `?event=bs` | BottleSumo 2027 · 타임 트라이얼 — 병 5개(2리터 · 모래 1kg)를 밀어내는 시간. 🎲 새 배치(병 · 로봇 위치와 방향), 출발 과제(3초) · 병 수 · 3초 생존 · 완료/생존 시간, 📖 규정 요약. 대전(head-to-head)은 없음 | BS Robot + 예제 프로그램 |
-| **UMC (예시)** | `?event=umc` | UMC 미지 미션 5종 (주니어 · 시니어): 바코드 내비게이터 · 사다리 세기 · 컵 밀기 · 도형 탐정 · 10cm 앞에 서기 | 컵 밀기(주니어) 예제 |
+| **UMC (예시)** | `?event=umc` | UMC 미지 미션 5종 (주니어 · 시니어): 바코드 내비게이터 · 사다리 세기 · 컵 밀기 · 도형 탐정 · 10cm 앞에 서기 | UMC Robot(보틀스모와 같은 로봇) + 사다리 세기(주니어) 프로그램 |
 | **VCC (예시)** | `vcc.html` | Vcc 2027 Deep Safari (별도 페이지 — 돌아올 때는 브라우저의 뒤로 가기) | — |
 
 - 한국어 · English · 日本語 · 中文 · Español 5개 언어를 지원합니다. 첫 화면 아래와 머리말에서 언어를 바꿉니다(종목 선택 · 보틀스모 점수판과 규정 요약 포함).
@@ -51,7 +51,7 @@ BS Robot: 바퀴 A(왼쪽) · E(오른쪽), 앞 컬러 센서 B(왼쪽) · C(오
 | `bottlesumo.js` | **이 저장소에만 있는 파일.** BottleSumo 타임 트라이얼 경기장 |
 | `robofest-pre.js` · `robofest.js` | **이 저장소에만 있는 파일.** 독립판의 차이(첫 화면 종목 선택, 종목별 경기장·기본 로봇, 블록 걸러 내기, 자동 저장 분리)는 모두 여기 |
 | `app.js` `data.js` `umc.js` `rfguide.js` `rfmodels.*` `wordblock-sync.js` `classes.js` `simports.js` `simsave.js` `simsplit.js` `fixes.js` `vendor/` `vcc.html` | 캐드에서 **그대로** 가져온 파일 (고치지 않음) |
-| `classes/` | 수업 도면: `robofest27`(RF Robot) · `UMC 예제` — 캐드에서 가져옴 / `bottlesumo`(BS Robot + 예제) — 이 저장소에만 있음 |
+| `classes/` | 수업 도면: `robofest27`(RF Robot) · `UMC 예제` — 캐드에서 가져옴 / `bottlesumo`(BS Robot + 예제) · `umc`(UMC Robot + 사다리 세기) — 이 저장소에만 있음 |
 | `CAD_VERSION` | 가져온 캐드 저장소의 커밋 |
 | `tools/sync_from_cad.py` | 캐드에서 다시 가져오는 빌드 스크립트 |
 | `tests/run.py` | 자동 테스트 |

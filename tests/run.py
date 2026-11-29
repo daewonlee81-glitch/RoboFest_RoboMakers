@@ -468,20 +468,25 @@ async def t_rf(env):
 
 @test("umc-example-run")
 async def t_umc(env):
-    """UMC(예시)로 들어가면 예제 도면(로봇 + 프로그램)이 열리고, 실행하면 점수를 얻는지. 다른 예제 도면도 열리는지."""
+    """UMC(예시)로 들어가면 보틀스모와 같은 로봇(UMC Robot) + 사다리 세기 프로그램이 열리고, 실행하면 만점. 예제 도면(프로그램만 든 파일)도 열림."""
     pg = await env.page(event="umc")
     try:
-        g = await pg.evaluate("({mat: document.querySelector('#simMat').value, name: window.__cad.model.name, n: window.__wb.ws().getAllBlocks(false).length, mats: window.__rfSim.mats()})")
-        check(g["mat"] == "umc3_jr" and g["n"] > 9 and "컵 밀기" in g["name"], f"UMC 예시가 열리지 않음: {g}")
+        g = await pg.evaluate("""(() => { const q = window.__umc.robot(); return {mat: document.querySelector('#simMat').value, cur: window.__umc.mat().key, name: window.__cad.model.name, parts: window.__cad.model.parts.length,
+          n: window.__wb.ws().getAllBlocks(false).length, mats: window.__rfSim.mats(), sensors: (q.sensors || []).map(x => x.kind + x.port).sort(), lr: [q.left, q.right]}; })()""")
+        check(g["name"] == "UMC Robot" and g["parts"] == 83 and g["mat"] == "umc2_jr" and g["cur"] == "umc2_jr", f"UMC 로봇이 열리지 않음: {g}")
+        check(g["sensors"] == ["colorB", "colorC", "distanceD"] and g["lr"] == ["A", "E"], f"UMC 로봇 포트: {g['sensors']} {g['lr']}")
+        check(g["n"] > 30, f"사다리 세기 프로그램이 열리지 않음 (블록 {g['n']}개)")
         check(g["mats"] == EV_MATS["umc"], f"UMC 경기장 목록: {g['mats']}")
         r = await pg.evaluate(RUN_JS, [120])
-        check(r["seen"] and r["total"] is not None, f"실행·채점이 안 됨: {r}")
-        check(r["total"] > 0, f"예제가 0점: {r}")
-        note = f"컵 밀기(주니어) {r['total']}/{r['max']}점"
-        await pg.set_input_files("#fileIn", str(ROOT / "classes" / "UMC 예제" / "2 사다리 세기 (주니어).ldr"))
-        await pg.wait_for_function("document.querySelector('#simMat').value === 'umc2_jr'", timeout=30000)
+        check(r["seen"] and r["total"] == 50, f"사다리 세기(주니어) 만점이 아님: {r}")
+        note = f"사다리 세기(주니어) {r['total']}/{r['max']}점"
+        await pg.set_input_files("#fileIn", str(ROOT / "classes" / "UMC 예제" / "3 컵 밀기 (주니어).ldr"))
+        await pg.wait_for_function("document.querySelector('#simMat').value === 'umc3_jr' && window.__cad.model.name.includes('컵 밀기')", timeout=30000)
+        await pg.wait_for_timeout(2500)
+        r = await pg.evaluate(RUN_JS, [120])
+        check(r["seen"] and r["total"] and r["total"] > 0, f"컵 밀기 예제가 0점: {r}")
         check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
-        return note + " · 다른 예제 열기 ✔"
+        return note + f" · 컵 밀기 예제 {r['total']}/{r['max']}점"
     finally:
         await env.close(pg)
 
@@ -659,7 +664,7 @@ async def t_landing(env):
         await pg.evaluate("window.__rfSim.enter('umc')")
         await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'umc'", timeout=120000)
         g = await pg.evaluate("({mats: window.__rfSim.mats(), name: window.__cad.model.name, mat: window.__umc.mat().key, n: window.__wb.ws().getAllBlocks(false).length})")
-        check(g["mats"] == EV_MATS["umc"] and g["mat"] == "umc3_jr", f"UMC 경기장: {g}")
+        check(g["mats"] == EV_MATS["umc"] and g["mat"] == "umc2_jr", f"UMC 경기장: {g}")
         check(g["name"] == "RF Robot" and g["n"] == n0, f"고친 블록·로봇이 바뀌어 버림: {g} (블록 {n0}개였음)")
         # 뒤로 가기 = 이전 종목, 한 번 더 = 종목 선택
         await pg.go_back(); await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'game'", timeout=120000)
@@ -753,7 +758,7 @@ async def t_import(env):
         await pg.evaluate("window.__rfSim.enter('umc')")
         await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'umc'", timeout=120000)
         k = await pg.evaluate(ST)
-        check(k["name"] == "RF Robot" and k["parts"] == 146 and k["n"] == 4 and k["mat"] == "umc3_jr", f"종목을 바꾸니 내 로봇이 바뀜: {k['name']} {k['parts']} {k['n']} {k['mat']}")
+        check(k["name"] == "RF Robot" and k["parts"] == 146 and k["n"] == 4 and k["mat"] == "umc2_jr", f"종목을 바꾸니 내 로봇이 바뀜: {k['name']} {k['parts']} {k['n']} {k['mat']}")
         # 4-2. 프로그램만 든 파일(예제 도면) — 기본 로봇 + 그 프로그램 + 그 경기장
         await pg.set_input_files("#fileIn", str(ROOT / "classes" / "UMC 예제" / "2 사다리 세기 (주니어).ldr"))
         await pg.wait_for_function("window.__cad.model.name.includes('사다리') && (window.__rfSim.lastMsg || '').includes('사다리')", timeout=60000)
