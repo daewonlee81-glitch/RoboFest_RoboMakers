@@ -30,7 +30,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "tests" / "_out"
 TESTS: list[tuple[str, object]] = []
-MATS = ["rf27_jr", "rf27_sr", "bs27_tt"] + [f"umc{n}_{d}" for n in range(1, 6) for d in ("jr", "sr")]
+EV_MATS = {"game": ["rf27_jr", "rf27_sr"], "bs": ["bs27_tt"], "umc": [f"umc{n}_{d}" for n in range(1, 6) for d in ("jr", "sr")]}
+MATS = EV_MATS["game"]  # 따로 말하지 않으면 테스트는 Robofest 게임 종목으로 들어감
 # 독립판에 없어야 하는 것
 NO_GLOBALS = "__vla __bc __vlaviz __nnviz __trainModel __husky __real __overcam __othelloAI __line2 __cadx __mech __axes __backup".split()
 NO_SCRIPTS = "huskylens.js trainmodel.js line2.js nnviz.js vla.js bc.js vlaviz.js real.js overcam.js othelloai.js cadx.js cadmech.js axes.js backup.js".split()
@@ -73,8 +74,8 @@ class Env:
         args = ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
         self.browser = await self.pw.chromium.launch(executable_path=os.environ.get("CHROME") or None, args=args)
 
-    async def page(self, width=1500, storage=None, lang="ko"):
-        """깨끗한 브라우저 창에서 사이트를 열고 준비(window.__rfSim.ready)될 때까지 기다림."""
+    async def page(self, width=1500, storage=None, event="game"):
+        """깨끗한 브라우저 창에서 사이트를 열고 준비될 때까지 기다림. event=None 이면 첫 화면(종목 선택)에서 멈춤."""
         ctx = await self.browser.new_context(viewport={"width": width, "height": 950}, locale="ko-KR", accept_downloads=True)
         if storage:
             await ctx.add_init_script("(s => { try { for (const [k, v] of Object.entries(s)) if (localStorage.getItem.call(localStorage, k) == null) Storage.prototype.setItem.call(localStorage, k, v); } catch (e) {} })(%s)" % json.dumps(storage))
@@ -83,8 +84,8 @@ class Env:
         pg.on("pageerror", lambda e: pg.errors.append(str(e)))
         pg.on("response", lambda r: pg.bad.append(f"{r.status} {r.url}") if r.status >= 400 else None)
         pg.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
-        await pg.goto(self.base + "/index.html")
-        await pg.wait_for_function("window.__rfSim && window.__rfSim.ready", timeout=240000)
+        await pg.goto(self.base + "/index.html" + (f"?event={event}" if event else ""))
+        await pg.wait_for_function("window.__rfSim && window.__rfSim." + ("ready" if event else "loaded"), timeout=240000)
         await pg.wait_for_timeout(800)
         return pg
 
@@ -305,7 +306,7 @@ async def t_load(env):
         check(g["sel"] == "rf27_jr" and g["cur"] == "rf27_jr", f"기본 경기장이 RoboPetCare 주니어가 아님: {g['sel']} / {g['cur']}")
         check(g["parts"] > 50 and g["name"] == "RF Robot", f"RF Robot 이 열리지 않음: {g['name']} 부품 {g['parts']}")
         check(g["robot"] and g["robot"][0] and g["robot"][1] and g["robot"][2] >= 2, f"시뮬레이터 로봇이 RF Robot 이 아님: {g['robot']}")
-        check(g["h1"] == "Robofest 시뮬레이터" and "Robofest" in g["title"], f"제목: {g['h1']} / {g['title']}")
+        check(g["h1"] == "Robofest 시뮬레이터" and "Robofest 게임" in g["title"], f"제목: {g['h1']} / {g['title']}")
         check(g["keys"] and all(k.startswith("rfsim:") for k in g["keys"]), f"자동 저장 이름이 캐드와 섞임: {g['keys']}")
         check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
         check(not pg.bad, f"못 받은 파일: {pg.bad[:3]}")
@@ -323,14 +324,14 @@ async def t_excluded(env):
           const cats = tb.getToolboxItems().filter(i => i.getName && i.isVisible()).map(i => ({ n: i.getName(), t: (Array.isArray(i.getContents()) ? i.getContents() : []).map(x => x.type).filter(Boolean) }));
           return { globals: G.filter(g => g in window), buttons: B.filter(id => vis(document.getElementById(id))),
             blocks: cats.flatMap(c => c.t.filter(t => P.some(p => t.startsWith(p))).map(t => c.n + ':' + t)), cats: cats.map(c => c.n),
-            vcc: (document.querySelector('#rfVcc') || {}).href || '', text: document.body.innerText } }""" % VIS, [NO_GLOBALS, NO_BUTTONS, list(NO_BLOCK_PREFIX)])
+            home: vis(document.getElementById('rfHome')), landing: !!document.querySelector('#rfLanding:not([hidden])'), text: document.querySelector('#app').innerText } }""" % VIS, [NO_GLOBALS, NO_BUTTONS, list(NO_BLOCK_PREFIX)])
         check(not g["globals"], f"뺀 기능의 코드가 남아 있음: {g['globals']}")
         check(not g["buttons"], f"뺀 버튼이 보임: {g['buttons']}")
         check(not g["blocks"], f"뺀 블록이 블록 상자에 있음: {g['blocks'][:5]}")
         check({"시작", "모터", "주행", "센서", "제어", "변수"} <= set(g["cats"]), f"기본 블록 묶음이 없음: {g['cats']}")
         for word in ("AI 카메라", "게임패드", "허스키렌즈", "ESP32", "VLA", "조립카드"):
             check(word not in g["text"], f"화면에 '{word}' 글자가 보임")
-        check(g["vcc"].endswith("/vcc.html"), "Vcc 연결이 없음")
+        check(g["home"] and not g["landing"], "← 종목 선택 버튼이 없거나 첫 화면이 가리고 있음")
         return f"블록 묶음 {len(g['cats'])}개"
     finally:
         await env.close(pg)
@@ -338,22 +339,27 @@ async def t_excluded(env):
 
 @test("fields-all")
 async def t_mats(env):
-    """경기장을 하나씩 골라 오류 없이 그려지는지."""
-    pg = await env.page()
-    try:
-        bad = []
-        for v in MATS:
-            n0 = len(pg.errors)
-            await pg.select_option("#simMat", v)
-            await pg.wait_for_timeout(700)
-            ok = await pg.evaluate("window.__umc.mat() && window.__umc.mat().key")
-            if ok != v or len(pg.errors) > n0:
-                bad.append(f"{v}: {pg.errors[n0:n0 + 1] or ok}")
-        check(not bad, "오류난 경기장: " + "; ".join(bad))
-        check(not pg.bad, f"못 받은 파일: {pg.bad[:3]}")
-        return f"{len(MATS)}개"
-    finally:
-        await env.close(pg)
+    """종목마다 경기장을 하나씩 골라 오류 없이 그려지는지 (그 종목의 경기장만 목록에 있는지)."""
+    total = 0
+    for ev, mats in EV_MATS.items():
+        pg = await env.page(event=ev)
+        try:
+            have = await pg.evaluate("window.__rfSim.mats()")
+            check(have == mats, f"{ev}: 경기장 목록이 다름 {have}")
+            bad = []
+            for v in mats:
+                n0 = len(pg.errors)
+                await pg.select_option("#simMat", v)
+                await pg.wait_for_timeout(700)
+                ok = await pg.evaluate("window.__umc.mat() && window.__umc.mat().key")
+                if ok != v or len(pg.errors) > n0:
+                    bad.append(f"{v}: {pg.errors[n0:n0 + 1] or ok}")
+            check(not bad, f"{ev}: 오류난 경기장: " + "; ".join(bad))
+            check(not pg.bad, f"{ev}: 못 받은 파일: {pg.bad[:3]}")
+            total += len(mats)
+        finally:
+            await env.close(pg)
+    return f"{total}개"
 
 
 @test("language-switch")
@@ -462,21 +468,20 @@ async def t_rf(env):
 
 @test("umc-example-run")
 async def t_umc(env):
-    """UMC 예제 도면(프로그램 포함)을 열어 실행 → 점수판이 나오고 점수를 얻는지."""
-    pg = await env.page()
+    """UMC(예시)로 들어가면 예제 도면(로봇 + 프로그램)이 열리고, 실행하면 점수를 얻는지. 다른 예제 도면도 열리는지."""
+    pg = await env.page(event="umc")
     try:
-        f = ROOT / "classes" / "UMC 예제" / "3 컵 밀기 (주니어).ldr"
-        await pg.set_input_files("#fileIn", str(f))
-        await pg.wait_for_timeout(4000)  # 열면 robofest.js 가 시뮬레이터 로봇·경기장을 다시 맞춤
-        g = await pg.evaluate("({sim: document.body.classList.contains('sim'), mat: document.querySelector('#simMat').value, name: window.__cad.model.name})")
-        check(g["sim"] and g["mat"] == "umc3_jr", f"예제를 열었는데 경기장이 따라오지 않음: {g}")
-        n = await pg.evaluate("window.__wb.ws().getAllBlocks(false).length")
-        check(n > 3, f"예제의 프로그램이 열리지 않음 (블록 {n}개)")
+        g = await pg.evaluate("({mat: document.querySelector('#simMat').value, name: window.__cad.model.name, n: window.__wb.ws().getAllBlocks(false).length, mats: window.__rfSim.mats()})")
+        check(g["mat"] == "umc3_jr" and g["n"] > 9 and "컵 밀기" in g["name"], f"UMC 예시가 열리지 않음: {g}")
+        check(g["mats"] == EV_MATS["umc"], f"UMC 경기장 목록: {g['mats']}")
         r = await pg.evaluate(RUN_JS, [120])
         check(r["seen"] and r["total"] is not None, f"실행·채점이 안 됨: {r}")
         check(r["total"] > 0, f"예제가 0점: {r}")
+        note = f"컵 밀기(주니어) {r['total']}/{r['max']}점"
+        await pg.set_input_files("#fileIn", str(ROOT / "classes" / "UMC 예제" / "2 사다리 세기 (주니어).ldr"))
+        await pg.wait_for_function("document.querySelector('#simMat').value === 'umc2_jr'", timeout=30000)
         check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
-        return f"컵 밀기(주니어) {r['total']}/{r['max']}점"
+        return note + " · 다른 예제 열기 ✔"
     finally:
         await env.close(pg)
 
@@ -542,12 +547,27 @@ BS_RUN = """async ([maxSec]) => {
 @test("bottlesumo-time-trial")
 async def t_bs(env):
     """BottleSumo 타임 트라이얼: 출발 과제(3초), 병 세기, 3초 생존, 완료·생존 시간, 새 배치, 규정 요약."""
-    pg = await env.page()
+    pg = await env.page(event="bs")
     try:
         notes = []
+        # 0. 보틀스모로 들어가면 BS Robot(거리 센서 1 + 컬러 센서 2)과 예제 프로그램이 열려 있음
+        g = await pg.evaluate("""(() => { const q = window.__umc.robot(); return { name: window.__cad.model.name, mats: window.__rfSim.mats(), mat: window.__umc.mat().key,
+          sensors: (q.sensors || []).map(x => x.kind).sort(), drive: [q.left, q.right], types: [...new Set(window.__wb.ws().getAllBlocks(false).map(b => b.type))],
+          py: (window.__wb.wbGenPython() || {}).code || '' }; })()""")
+        check(g["name"] == "BS Robot" and g["mat"] == "bs27_tt" and g["mats"] == ["bs27_tt"], f"보틀스모 입장: {g['name']} {g['mat']} {g['mats']}")
+        check(g["sensors"] == ["color", "color", "distance"] and all(g["drive"]), f"BS Robot 센서·바퀴: {g['sensors']} {g['drive']}")
+        check({"rm_ultra_distance", "rm_color_value", "rm_forever", "rm_wait"} <= set(g["types"]), f"예제 프로그램이 없음: {g['types']}")
+        check("UltrasonicSensor" in g["py"] and "ColorSensor" in g["py"], "예제의 Pybricks 코드가 만들어지지 않음")
+        # 0-1. 예제 프로그램을 그대로 실행 (정해 둔 배치): 3초 뒤 출발, 떨어지지 않고 병을 3개 이상 떨어뜨림 (돌 때 각도가 무작위라 개수는 달라질 수 있음)
+        await pg.evaluate("""async () => { window.__bs.set({rob: {x: 337, z: -94, d: 5}, b: [[-630, 208], [-633, -236], [-329, -58], [-6, 54], [752, -86]]}); await new Promise(r => setTimeout(r, 1500));
+          document.querySelector('#simSpeed').value = '4'; document.querySelector('#simSpeed').dispatchEvent(new Event('change', { bubbles: true })); }""")
+        o = await pg.evaluate(BS_RUN, [330]); r = o["r"]
+        check(o["seen"] and r["startOK"] is True, f"예제: 출발 과제 {r}")
+        check(r["fell"] is None and r["bottles"] >= 3, f"예제: 병 {r['bottles']}개, 낙하 {r['fell']} ({r['end']})")
+        notes.append(f"예제 병 {r['bottles']}/5" + (f" {r['time']:.1f}초" if r["end"] and r["end"]["kind"] == "done" else ""))
         # 1. 3초 기다린 뒤 앞의 병 하나를 밀어 떨어뜨리고 멈춤 → 출발 ✔ · 병 1 · 3초 생존 ✔ · 120초 생존
         lay1 = {"rob": {"x": 0, "z": 0, "d": 0}, "b": [[0, -200]] + BS_FAR}
-        await pg.evaluate(BS_SETUP, [lay1, [["wait", 3], ["fwd", 260]]])
+        await pg.evaluate(BS_SETUP, [lay1, [["wait", 3], ["fwd", 300]]])
         g = await pg.evaluate("({pose: window.__umc.pose(), props: window.__umc.props().filter(p => p.kind === 'bottle').length, mat: window.__umc.mat().key})")
         check(g["mat"] == "bs27_tt" and g["props"] == 5, f"경기장·병 5개가 아님: {g}")
         check(abs(g["pose"]["x"]) < 1 and abs(g["pose"]["z"]) < 1 and abs(g["pose"]["th"] - 3.14159) < 0.01, f"로봇이 정한 자리·방향(북)에 있지 않음: {g['pose']}")
@@ -575,7 +595,7 @@ async def t_bs(env):
         r = (await pg.evaluate(BS_RUN, [60]))["r"]
         check(r["end"]["kind"] == "fell" and r["bottles"] == 0 and r["surv"] is None, f"병 없이 떨어짐: {r}")
         # 5. 완료: 병 5개가 모두 떨어지면(나머지 4개는 떨어진 것으로 표시) 완료 시간 = 다섯 번째가 떨어진 시각, 3초 뒤 확정
-        await pg.evaluate(BS_SETUP, [lay1, [["wait", 3], ["fwd", 260], ["wait", 6]]])
+        await pg.evaluate(BS_SETUP, [lay1, [["wait", 3], ["fwd", 300], ["wait", 6]]])
         await pg.evaluate("""(() => { const iv = setInterval(() => { const r = window.__bs.result(); if (r && r.bottles >= 1) { clearInterval(iv);
           window.__umc.props().filter(p => p.kind === 'bottle' && !p.fallen).forEach(p => { p.fallen = true; }); } }, 50); })()""")
         o = await pg.evaluate(BS_RUN, [90]); r = o["r"]
@@ -604,6 +624,67 @@ async def t_bs(env):
         return " · ".join(notes)
     finally:
         await env.close(pg)
+
+
+@test("landing-events")
+async def t_landing(env):
+    """첫 화면(종목 선택): 4개 종목, 입장, ← 종목 선택, 주소(?event=), 뒤로 가기, 내 로봇은 종목을 바꿔도 그대로."""
+    pg = await env.page(event=None)
+    try:
+        L = """(() => { const el = document.querySelector('#rfLanding'); const vis = !!(el && !el.hidden && el.offsetHeight);
+          return { vis, cards: [...(el ? el.querySelectorAll('.rfl-card') : [])].map(c => [c.dataset.ev, c.querySelector('.rfl-name').textContent, c.getAttribute('href') || '']), ev: window.__rfSim.event, url: location.search,
+            covers: el ? el.getBoundingClientRect().width >= innerWidth - 1 && el.getBoundingClientRect().height >= innerHeight - 1 : false } })()"""
+        g = await pg.evaluate(L)
+        check(g["vis"] and g["covers"] and g["ev"] is None and g["url"] == "", f"첫 화면이 종목 선택이 아님: {g}")
+        check([c[0] for c in g["cards"]] == ["game", "bs", "umc", "vcc"], f"종목 순서: {g['cards']}")
+        check([c[1] for c in g["cards"]] == ["Robofest 게임", "보틀스모", "UMC (예시)", "VCC (예시)"], f"종목 이름: {g['cards']}")
+        check(g["cards"][3][2] == "vcc.html", "VCC 는 vcc.html 로 가야 함")
+        # 보틀스모 입장
+        await pg.click('#rfLanding .rfl-card[data-ev="bs"]')
+        await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'bs'", timeout=120000)
+        g = await pg.evaluate("({hid: document.querySelector('#rfLanding').hidden, url: location.search, mats: window.__rfSim.mats(), name: window.__cad.model.name, mat: window.__umc.mat().key, sub: document.querySelector('header h1 small').textContent})")
+        check(g["hid"] and g["url"] == "?event=bs" and g["mats"] == EV_MATS["bs"] and g["name"] == "BS Robot" and g["mat"] == "bs27_tt" and g["sub"] == "보틀스모", f"보틀스모 입장: {g}")
+        # ← 종목 선택 → Robofest 게임: 손대지 않은 기본 로봇은 그 종목의 기본 로봇으로 바뀜
+        await pg.click("#rfHome")
+        g = await pg.evaluate(L)
+        check(g["vis"] and g["url"] == "" and g["ev"] is None, f"← 종목 선택: {g}")
+        await pg.click('#rfLanding .rfl-card[data-ev="game"]')
+        await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'game'", timeout=120000)
+        g = await pg.evaluate("({url: location.search, mats: window.__rfSim.mats(), name: window.__cad.model.name, mat: window.__umc.mat().key})")
+        check(g["url"] == "?event=game" and g["mats"] == EV_MATS["game"] and g["name"] == "RF Robot" and g["mat"] == "rf27_jr", f"게임 입장: {g}")
+        # 블록을 고친 뒤(= 내 작업) UMC 로 가면 로봇·블록은 그대로, 경기장만 UMC
+        await pg.evaluate("(() => { const ws = window.__wb.ws(); const b = ws.newBlock('rm_beep'); b.initSvg(); b.render(); const s = ws.getTopBlocks(true)[0]; let last = s; while (last.getNextBlock()) last = last.getNextBlock(); last.nextConnection.connect(b.previousConnection); })()")
+        await pg.wait_for_timeout(600)
+        n0 = await pg.evaluate("window.__wb.ws().getAllBlocks(false).length")
+        await pg.evaluate("window.__rfSim.enter('umc')")
+        await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'umc'", timeout=120000)
+        g = await pg.evaluate("({mats: window.__rfSim.mats(), name: window.__cad.model.name, mat: window.__umc.mat().key, n: window.__wb.ws().getAllBlocks(false).length})")
+        check(g["mats"] == EV_MATS["umc"] and g["mat"] == "umc3_jr", f"UMC 경기장: {g}")
+        check(g["name"] == "RF Robot" and g["n"] == n0, f"고친 블록·로봇이 바뀌어 버림: {g} (블록 {n0}개였음)")
+        # 뒤로 가기 = 이전 종목, 한 번 더 = 종목 선택
+        await pg.go_back(); await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'game'", timeout=120000)
+        check(await pg.evaluate("window.__rfSim.mats()") == EV_MATS["game"], "뒤로 가기: 게임 경기장이 아님")
+        await pg.go_back(); await pg.wait_for_timeout(800)
+        g = await pg.evaluate(L)
+        check(g["vis"] and g["ev"] is None, f"뒤로 가기: 종목 선택이 아님 {g}")
+        # 영어
+        await pg.evaluate("window.__rfSim.enter('bs')"); await pg.wait_for_function("window.__rfSim.ready", timeout=120000)
+        await pg.select_option("#langSel", "en"); await pg.wait_for_timeout(1200)
+        await pg.click("#rfHome")
+        names = await pg.evaluate("[...document.querySelectorAll('#rfLanding .rfl-name')].map(e => e.textContent)")
+        check(names == ["Robofest Game", "BottleSumo", "UMC (examples)", "VCC (example)"], f"영어 종목 이름: {names}")
+        check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
+    finally:
+        await env.close(pg)
+    # 휴대폰 폭
+    pg = await env.page(width=400, event=None)
+    try:
+        g = await pg.evaluate("""(() => { const el = document.querySelector('#rfLanding'); const cs = [...el.querySelectorAll('.rfl-card')].map(c => c.getBoundingClientRect());
+          return { w: el.scrollWidth, cols: new Set(cs.map(r => Math.round(r.left))).size, ok: cs.every(r => r.width > 120 && r.right <= 400) } })()""")
+        check(g["w"] <= 400 and g["cols"] == 2 and g["ok"], f"좁은 화면 첫 화면: {g}")
+    finally:
+        await env.close(pg)
+    return "4개 종목 · 입장 · 돌아가기 · 내 로봇 유지"
 
 
 @test("vcc-page")

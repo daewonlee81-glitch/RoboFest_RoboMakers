@@ -55,7 +55,8 @@
     if (running && S.end && S.end.byStop) S = fresh();            // 끝난 뒤 다시 ▶ = 새 런
     S.t = t;
     if (S.end) return;
-    if (running && !S.started) { S.started = true; S.t0 = t; S.p0 = { x: p.x, z: p.z, th: p.th }; }
+    // 시뮬레이터 시계는 ▶ 실행 때 0 으로 돌아가므로 0 부터 잼 (배속에서는 첫 화면이 0.1~0.2초 뒤에 오는데, 그만큼 늦게 재면 정확히 3초 기다린 로봇이 2.9초에 출발한 것으로 보임)
+    if (running && !S.started) { S.started = true; S.t0 = t < 1 ? 0 : t; S.p0 = { x: p.x, z: p.z, th: p.th }; }
     if (!S.started) return;
     const el = S.el = t - S.t0;
     if (S.moved == null && (Math.hypot(p.x - S.p0.x, p.z - S.p0.z) > 2 || Math.abs(p.th - S.p0.th) > 0.01)) S.moved = el;
@@ -159,7 +160,12 @@
     const o = document.createElement('option'); o.value = KEY; o.dataset.ko = LABEL; o.textContent = U.T(LABEL); og.appendChild(o);
     const ref = sel.querySelector('option[value="image"]'); sel.insertBefore(og, ref ? (ref.closest('optgroup') || ref) : null);
   }
-  const redraw = () => { if (!isMine() || !sel || typeof sel.onchange !== 'function') return; S = null; sel.value = KEY; sel.onchange({ target: sel }); };
+  // 다시 그리기 (🎲 새 배치 · 📖 · set). 프로그램이 돌고 있으면 먼저 ■ 정지 — 그대로 두면 화면에는 멈춘 것으로 나오는데 로봇은 새 배치에서 계속 움직임.
+  const redraw = () => {
+    if (!isMine() || !sel || typeof sel.onchange !== 'function') return;
+    try { const q = U.sim(), stop = document.querySelector('#simStop'); if (q && q.running && !q.running.stopped && stop) stop.click(); } catch (e) { }
+    S = null; sel.value = KEY; sel.onchange({ target: sel });
+  };
   // 경기장을 고를 때마다 새 배치 (🎲 · 📖 · set 은 sel.onchange 를 바로 불러 이 길을 지나지 않음)
   if (sel) sel.addEventListener('change', e => { if (e.target.value === KEY) LAY = null; GUIDE = false; S = null; }, true);
   // 점수판이 경기장을 가리지 않도록 화면을 점수판 높이만큼 아래로 (umc.js 가 UMC·Robofest 경기장에 하는 것과 같음)
