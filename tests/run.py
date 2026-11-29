@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "tests" / "_out"
 TESTS: list[tuple[str, object]] = []
-MATS = ["rf27_jr", "rf27_sr"] + [f"umc{n}_{d}" for n in range(1, 6) for d in ("jr", "sr")]
+MATS = ["rf27_jr", "rf27_sr", "bs27_tt"] + [f"umc{n}_{d}" for n in range(1, 6) for d in ("jr", "sr")]
 # 독립판에 없어야 하는 것
 NO_GLOBALS = "__vla __bc __vlaviz __nnviz __trainModel __husky __real __overcam __othelloAI __line2 __cadx __mech __axes __backup".split()
 NO_SCRIPTS = "huskylens.js trainmodel.js line2.js nnviz.js vla.js bc.js vlaviz.js real.js overcam.js othelloai.js cadx.js cadmech.js axes.js backup.js".split()
@@ -156,7 +156,7 @@ def fake_cad(d: Path, scripts=None):
 def fake_site(d: Path):
     (d / "tools").mkdir(parents=True)
     shutil.copy(ROOT / "tools" / "sync_from_cad.py", d / "tools" / "sync_from_cad.py")
-    for f in ("robofest.js", "robofest-pre.js"):
+    for f in ("robofest.js", "robofest-pre.js", "bottlesumo.js"):
         (d / f).write_text("// mine " + f, encoding="utf-8")
     (d / "README.md").write_text("mine", encoding="utf-8")
 
@@ -184,7 +184,7 @@ async def t_sync_safety(env):
         # 2. 정상 실행: 목록의 파일만 생기고, 내 파일은 그대로, 원본·바깥은 그대로
         r = run_sync(site, cad); check(r.returncode == 0, f"정상 실행 실패: {r.stderr}")
         made = {str(p.relative_to(site)) for p in site.rglob("*") if p.is_file()}
-        allowed = set(S.COPY) | {"index.html", "CAD_VERSION", "robofest.js", "robofest-pre.js", "README.md", "tools/sync_from_cad.py"} | {f"{d}/a{e[0]}" for d, e in S.COPY_DIRS.items()}
+        allowed = set(S.COPY) | {"index.html", "CAD_VERSION", "robofest.js", "robofest-pre.js", "bottlesumo.js", "README.md", "tools/sync_from_cad.py"} | {f"{d}/a{e[0]}" for d, e in S.COPY_DIRS.items()}
         check(made <= allowed, f"목록에 없는 파일이 생김: {sorted(made - allowed)}")
         check((site / "robofest.js").read_text() == "// mine robofest.js" and (site / "README.md").read_text() == "mine", "내 파일이 바뀜")
         check(tree_hash(cad) == h_cad and tree_hash(outside) == h_out, "원본 또는 바깥 폴더가 바뀜")
@@ -338,7 +338,7 @@ async def t_excluded(env):
 
 @test("fields-all")
 async def t_mats(env):
-    """경기장 12개를 하나씩 골라 오류 없이 그려지는지."""
+    """경기장을 하나씩 골라 오류 없이 그려지는지."""
     pg = await env.page()
     try:
         bad = []
@@ -519,6 +519,89 @@ async def t_save(env):
         check(alive >= 1, "뺀 블록이 든 파일을 연 뒤 블록 창이 죽음")
         check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
         return f"뺀 블록 파일 → {res}"
+    finally:
+        await env.close(pg)
+
+
+BS_FAR = [[-700, 200], [-500, 200], [500, 200], [700, 200]]
+BS_SETUP = """async ([lay, ops]) => {
+  const s = document.querySelector('#simMat'); if (s.value !== 'bs27_tt') { s.value = 'bs27_tt'; s.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 1500)); }
+  window.__bs.set(lay); await new Promise(r => setTimeout(r, 1500));
+  const ws = window.__wb.ws(); ws.clear(); Blockly.serialization.workspaces.load(window.__rfGuide.program(ops.map(o => [...o, ['', '']])), ws);
+  document.querySelector('#simSpeed').value = '4'; document.querySelector('#simSpeed').dispatchEvent(new Event('change', { bubbles: true }));
+}"""
+BS_RUN = """async ([maxSec]) => {
+  document.querySelector('#simRun').click();
+  const t0 = Date.now(); let seen = false;
+  while (Date.now() - t0 < maxSec * 1000) { await new Promise(r => setTimeout(r, 300)); const run = window.__cad.ext.simRunning; if (run) seen = true; if (seen && (!run || (window.__bs.result() || {}).end)) break; }
+  await new Promise(r => setTimeout(r, 1200));
+  return { r: window.__bs.result(), box: document.querySelector('#simScoreBox').innerText, seen };
+}"""
+
+
+@test("bottlesumo-time-trial")
+async def t_bs(env):
+    """BottleSumo 타임 트라이얼: 출발 과제(3초), 병 세기, 3초 생존, 완료·생존 시간, 새 배치, 규정 요약."""
+    pg = await env.page()
+    try:
+        notes = []
+        # 1. 3초 기다린 뒤 앞의 병 하나를 밀어 떨어뜨리고 멈춤 → 출발 ✔ · 병 1 · 3초 생존 ✔ · 120초 생존
+        lay1 = {"rob": {"x": 0, "z": 0, "d": 0}, "b": [[0, -200]] + BS_FAR}
+        await pg.evaluate(BS_SETUP, [lay1, [["wait", 3], ["fwd", 260]]])
+        g = await pg.evaluate("({pose: window.__umc.pose(), props: window.__umc.props().filter(p => p.kind === 'bottle').length, mat: window.__umc.mat().key})")
+        check(g["mat"] == "bs27_tt" and g["props"] == 5, f"경기장·병 5개가 아님: {g}")
+        check(abs(g["pose"]["x"]) < 1 and abs(g["pose"]["z"]) < 1 and abs(g["pose"]["th"] - 3.14159) < 0.01, f"로봇이 정한 자리·방향(북)에 있지 않음: {g['pose']}")
+        o = await pg.evaluate(BS_RUN, [60]); r = o["r"]
+        check(o["seen"] and r, "실행되지 않음")
+        check(r["startOK"] is True and 2.9 <= r["moved"] <= 3.2, f"출발 과제: {r}")
+        check(r["bottles"] == 1 and r["surv"] is True, f"병 1개·3초 생존이 아님: {r}")
+        check(r["end"]["kind"] == "stop" and r["time"] == 120, f"프로그램이 끝나면 120초 생존이어야 함: {r['end']}")
+        check("1 / 5" in o["box"] and "120.00" in o["box"], f"점수판: {o['box'][:200]}")
+        notes.append("병 1개 ✔")
+        # 2. 기다리지 않고 출발 → 출발 과제 ✖
+        await pg.evaluate(BS_SETUP, [lay1, [["fwd", 100]]])
+        r = (await pg.evaluate(BS_RUN, [60]))["r"]
+        check(r["startOK"] is False and r["moved"] < 1, f"3초를 안 기다렸는데 출발 과제가 ✖ 가 아님: {r}")
+        notes.append("출발 ✖")
+        # 3. 병을 밀고 그대로 나가 떨어짐 → 생존 시간, 3초 생존 ✖
+        await pg.evaluate(BS_SETUP, [lay1, [["wait", 3], ["fwd", 700]]])
+        o = await pg.evaluate(BS_RUN, [60]); r = o["r"]
+        check(r["end"]["kind"] == "fell" and r["fell"] is not None and 3 < r["time"] < 20, f"로봇이 떨어졌는데 생존 시간이 아님: {r}")
+        check(r["bottles"] == 1 and r["surv"] is False, f"병을 떨어뜨리고 3초 안에 떨어졌는데 ③ 이 ✖ 가 아님: {r}")
+        notes.append(f"낙하 {r['time']:.2f}초")
+        # 4. 병 없이 떨어짐 → ③ 해당 없음
+        lay2 = {"rob": {"x": 0, "z": 0, "d": 0}, "b": [[-800, 0]] + BS_FAR}
+        await pg.evaluate(BS_SETUP, [lay2, [["wait", 3], ["fwd", 700]]])
+        r = (await pg.evaluate(BS_RUN, [60]))["r"]
+        check(r["end"]["kind"] == "fell" and r["bottles"] == 0 and r["surv"] is None, f"병 없이 떨어짐: {r}")
+        # 5. 완료: 병 5개가 모두 떨어지면(나머지 4개는 떨어진 것으로 표시) 완료 시간 = 다섯 번째가 떨어진 시각, 3초 뒤 확정
+        await pg.evaluate(BS_SETUP, [lay1, [["wait", 3], ["fwd", 260], ["wait", 6]]])
+        await pg.evaluate("""(() => { const iv = setInterval(() => { const r = window.__bs.result(); if (r && r.bottles >= 1) { clearInterval(iv);
+          window.__umc.props().filter(p => p.kind === 'bottle' && !p.fallen).forEach(p => { p.fallen = true; }); } }, 50); })()""")
+        o = await pg.evaluate(BS_RUN, [90]); r = o["r"]
+        check(r["bottles"] == 5 and r["end"]["kind"] == "done", f"완료가 아님: {r}")
+        check(3.5 < r["time"] < 8 and r["surv"] is True and r["el"] >= r["time"] + 3 - 0.2, f"완료 시간·3초 확인: {r}")
+        check("5 / 5" in o["box"] and "완료 시간" in o["box"], f"점수판: {o['box'][:200]}")
+        notes.append(f"완료 {r['time']:.2f}초")
+        # 6. 🎲 새 배치 · 📖 규정 요약 · 영어
+        a = await pg.evaluate("window.__bs.lay()")
+        await pg.evaluate("window.__bs.newLayout()"); await pg.wait_for_timeout(1200)
+        b = await pg.evaluate("window.__bs.lay()")
+        check(a != b and len(b["b"]) == 5, "새 배치가 바뀌지 않음")
+        ok = await pg.evaluate("""(() => { const l = window.__bs.lay(), W = 1820, H = 750; const d = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+          return l.b.every(p => Math.abs(p[0]) <= W / 2 - 120 && Math.abs(p[1]) <= H / 2 - 120 && d(p, [l.rob.x, l.rob.z]) >= 320) &&
+            l.b.every((p, i) => l.b.every((q, j) => i === j || d(p, q) >= 250)) && Math.abs(l.rob.x) <= W / 2 - 220 && Math.abs(l.rob.z) <= H / 2 - 220; })()""")
+        check(ok, f"배치 규칙(가장자리·간격)을 어김: {b}")
+        await pg.evaluate("window.__bs.guide()"); await pg.wait_for_timeout(800)
+        t = await pg.evaluate("document.querySelector('#simScoreBox').innerText")
+        check("순위" in t and "1kg" in t, f"규정 요약이 안 나옴: {t[:120]}")
+        await pg.evaluate("window.__bs.guide()"); await pg.wait_for_timeout(500)
+        await pg.select_option("#langSel", "en"); await pg.wait_for_timeout(1500)
+        t = await pg.evaluate("document.querySelector('#simScoreBox').innerText")
+        lab = await pg.evaluate("document.querySelector('#simMat option[value=bs27_tt]').textContent")
+        check("Start Task" in t and "Time Trial" in lab, f"영어 표시: {lab} / {t[:120]}")
+        check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
+        return " · ".join(notes)
     finally:
         await env.close(pg)
 

@@ -4,6 +4,7 @@ Robofest 연습용 로봇 시뮬레이터입니다. 로보메이커스 캐드(mi
 
 ## 들어 있는 것
 - **Robofest 2027 Game · RoboPetCare** (주니어 · 시니어): 182×75cm 테이블, 점수판, 🎲 새 배치, 📖 단계별 설명(RF Robot 풀이와 Pybricks 코드)
+- **BottleSumo 2027 · 타임 트라이얼**: 병 5개(2리터 · 모래 1kg)를 테이블 밖으로 밀어내는 시간. 🎲 새 배치(병 위치 · 로봇 위치와 방향), 출발 과제(3초), 떨어뜨린 병 수, 3초 생존, 완료·생존 시간을 규정의 순위 기준 순서로 표시, 📖 규정 요약. 대전(head-to-head)은 없음. 규정: BottleSumo 2027 V2
 - **UMC 미지 미션 챌린지 5종** (주니어 · 시니어): 바코드 내비게이터 · 사다리 세기 · 컵 밀기 · 도형 탐정 · 10cm 앞에 서기
 - **Vcc 2027 Deep Safari** (`vcc.html`, 머리말의 "Vcc · Deep Safari ↗")
 - 블록 코딩(워드블록), 💾 코드 저장 · 📂 코드 열기, 🐍 파이썬 코드 보기, 실제 허브(Pybricks) 연결 · 다운로드
@@ -21,6 +22,7 @@ Robofest 연습용 로봇 시뮬레이터입니다. 로보메이커스 캐드(mi
 | 파일 | 내용 |
 |---|---|
 | `index.html` | 캐드의 index.html 에서 스크립트 목록과 제목만 바꾼 것 (빌드 스크립트가 만듦 — 손으로 고치지 않음) |
+| `bottlesumo.js` | **이 저장소에만 있는 파일.** BottleSumo 타임 트라이얼 경기장 |
 | `robofest-pre.js` · `robofest.js` | **이 저장소에만 있는 파일.** 독립판의 차이(바로 시뮬레이터, 경기장·블록 걸러 내기, RF Robot 자동 열기, 자동 저장 분리)는 모두 여기 |
 | `app.js` `data.js` `umc.js` `rfguide.js` `rfmodels.*` `wordblock-sync.js` `classes.js` `simports.js` `simsave.js` `simsplit.js` `fixes.js` `vendor/` `vcc.html` | 캐드에서 **그대로** 가져온 파일 (고치지 않음) |
 | `classes/` | 수업 도면: `robofest27`(RF Robot), `UMC 예제` |
@@ -36,7 +38,7 @@ python3 tools/sync_from_cad.py ../mindstorms-cad             # 가져오기
 python3 tests/run.py                                         # 확인 (약 10분)
 ```
 빌드 스크립트의 안전 장치
-- 스크립트 맨 위 목록에 적힌 파일만 다룹니다. `robofest.js`, `README.md`, `tests/` 같은 이 저장소의 파일은 건드리지 않고, 아무것도 지우지 않습니다.
+- 스크립트 맨 위 목록에 적힌 파일만 다룹니다. `robofest.js`, `bottlesumo.js`, `README.md`, `tests/` 같은 이 저장소의 파일은 건드리지 않고, 아무것도 지우지 않습니다.
 - 캐드 폴더는 읽기만 하고, 이 저장소 밖에는 쓰지 않습니다. 심볼릭 링크와 폴더 밖을 가리키는 경로는 거부합니다.
 - 원본 파일이 하나라도 없거나, 캐드의 index.html 에 모르는 스크립트가 생겼거나, 쓸 자리가 이상하면 **아무것도 바꾸지 않고** 멈춥니다(종료 코드 2). 새 스크립트가 생겼다고 멈추면 스크립트의 `COPY`(가져오기) 또는 `DROP_SCRIPTS`(빼기) 목록에 넣으세요.
 - 외부 명령(셸 · git 포함)을 하나도 실행하지 않고, 네트워크를 쓰지 않습니다.

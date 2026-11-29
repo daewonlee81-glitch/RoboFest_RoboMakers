@@ -1,14 +1,14 @@
 // robofest.js — Robofest 시뮬레이터 전용 덧붙임 (모든 스크립트 다음에 불러옵니다)
 //   로보메이커스 캐드의 엔진 파일은 그대로 두고, 이 파일이 화면을 "Robofest 전용"으로 바꿉니다.
 //   · 열면 바로 로봇 시뮬레이터 (조립 화면으로 가는 버튼은 숨김)
-//   · 경기장 목록: Robofest 2027 Game · RoboPetCare + UMC 미지 미션 5종만
+//   · 경기장 목록: Robofest 2027 Game · RoboPetCare + BottleSumo 타임 트라이얼(bottlesumo.js) + UMC 미지 미션 5종만
 //   · 블록 상자에서 AI 카메라 · 게임패드 · 허스키렌즈 · ESP32 묶음 숨김, AI 카메라 칸 · 🎓 학습 버튼 숨김
 //   · 처음 열 때(저장된 로봇이 없을 때) RF Robot 을 불러옵니다
 //   · 머리말에 Vcc Deep Safari 연결
 (() => {
   'use strict';
   const $ = s => document.querySelector(s);
-  const ALLOW = k => /^(rf27|umc\d+)_(jr|sr)$/.test(k);
+  const ALLOW = k => /^(rf27|umc\d+)_(jr|sr)$/.test(k) || k === 'bs27_tt';
   const DEFAULT_MAT = 'rf27_jr';
   const ROBOT = 'classes/robofest27/RF Robot (5).ldr';
   // 블록 상자에서 숨기는 묶음 = 이 블록들로만 이루어진 묶음
@@ -40,8 +40,10 @@
     const sel = $('#simMat'); if (!sel) return [];
     for (const o of [...sel.querySelectorAll('option')]) if (!ALLOW(o.value)) o.remove();
     for (const g of [...sel.querySelectorAll('optgroup')]) if (!g.querySelector('option')) g.remove();
-    const rf = sel.querySelector('option[value^="rf27_"]'), g = rf && rf.closest('optgroup'); // Robofest 게임을 맨 위로
-    if (g && sel.firstElementChild !== g) sel.insertBefore(g, sel.firstElementChild);
+    // 순서: Robofest 게임 → BottleSumo → UMC
+    const grp = q => { const o = sel.querySelector(q); return o && o.closest('optgroup'); };
+    const want = [grp('option[value^="rf27_"]'), grp('option[value^="bs27_"]')].filter(Boolean);
+    want.forEach((g, i) => { if (sel.children[i] !== g) sel.insertBefore(g, sel.children[i] || null); });
     return [...sel.options].map(o => o.value);
   }
   function pickDefault() {

@@ -48,7 +48,7 @@ DROP_SCRIPTS = {
 }
 # 독립판 전용 스크립트 (이 저장소에만 있는 파일): 맨 앞(app.js 보다 먼저) · 맨 끝
 OWN_FIRST = ["robofest-pre.js"]
-OWN_SCRIPTS = ["robofest.js"]
+OWN_SCRIPTS = ["bottlesumo.js", "robofest.js"]  # bottlesumo.js = BottleSumo 타임 트라이얼 경기장
 TITLE_OLD = ("<title>로보메이커스 캐드 · RoboMakers CAD</title>", "<title>로보메이커스 캐드</title>")
 TITLE_NEW = ("<title>Robofest 시뮬레이터 · RoboMakers</title>", "<title>Robofest 시뮬레이터</title>")
 MAX_FILE = 64 * 1024 * 1024  # 이보다 큰 파일은 잘못된 것으로 보고 멈춤
