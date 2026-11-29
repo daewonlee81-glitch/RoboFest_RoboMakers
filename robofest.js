@@ -10,22 +10,56 @@
   // 종목: mats = 경기장, mat = 기본 경기장, robot = 기본 로봇(수업 도면), vcc 는 다른 페이지로 감
   const EVENTS = {
     game: { mats: k => /^rf27_(jr|sr)$/.test(k), mat: 'rf27_jr', robot: 'classes/robofest27/RF Robot (5).ldr',
-      ko: ['Robofest 게임', 'RoboPetCare 2027 — 주니어 · 시니어, 단계별 풀이'], en: ['Robofest Game', 'RoboPetCare 2027 — Junior · Senior, step-by-step solution'] },
+      ko: ['Robofest 게임', 'RoboPetCare 2027 — 주니어 · 시니어, 단계별 풀이'], en: ['Robofest Game', 'RoboPetCare 2027 — Junior · Senior, step-by-step solution'],
+      ja: ['Robofest ゲーム', 'RoboPetCare 2027 — ジュニア・シニア、ステップ解説'], zh: ['Robofest 比赛', 'RoboPetCare 2027 — 初级 · 高级，分步讲解'], es: ['Juego Robofest', 'RoboPetCare 2027 — Júnior · Sénior, solución paso a paso'] },
     bs: { mats: k => k === 'bs27_tt', mat: 'bs27_tt', robot: 'classes/bottlesumo/BS Robot.ldr',
-      ko: ['보틀스모', 'BottleSumo 2027 타임 트라이얼 — 병 5개 밀어내기'], en: ['BottleSumo', 'BottleSumo 2027 Time Trial — push 5 bottles off'] },
+      ko: ['보틀스모', 'BottleSumo 2027 타임 트라이얼 — 병 5개 밀어내기'], en: ['BottleSumo', 'BottleSumo 2027 Time Trial — push 5 bottles off'],
+      ja: ['ボトル相撲', 'BottleSumo 2027 タイムトライアル — ボトル5本を押し出す'], zh: ['瓶子相扑', 'BottleSumo 2027 计时赛 — 推下5个瓶子'], es: ['BottleSumo', 'BottleSumo 2027 contrarreloj — empuja 5 botellas'] },
     umc: { mats: k => /^umc\d+_(jr|sr)$/.test(k), mat: 'umc3_jr', robot: 'classes/UMC 예제/3 컵 밀기 (주니어).ldr',
-      ko: ['UMC (예시)', '미지 미션 챌린지 연습 5종 — 당일 공개 미션 예시'], en: ['UMC (examples)', 'Unknown Mission Challenge — 5 practice missions'] },
+      ko: ['UMC (예시)', '미지 미션 챌린지 연습 5종 — 당일 공개 미션 예시'], en: ['UMC (examples)', 'Unknown Mission Challenge — 5 practice missions'],
+      ja: ['UMC (例)', '未知ミッションチャレンジ練習5種 — 当日発表ミッションの例'], zh: ['UMC (示例)', '未知任务挑战练习5种 — 当天公布任务的示例'], es: ['UMC (ejemplos)', 'Desafío de misión desconocida — 5 misiones de práctica'] },
     vcc: { href: 'vcc.html',
-      ko: ['VCC (예시)', 'Vcc 2027 Deep Safari — 동물 인식 슬라이드쇼 연습'], en: ['VCC (example)', 'Vcc 2027 Deep Safari — animal recognition practice'] },
+      ko: ['VCC (예시)', 'Vcc 2027 Deep Safari — 동물 인식 슬라이드쇼 연습'], en: ['VCC (example)', 'Vcc 2027 Deep Safari — animal recognition practice'],
+      ja: ['VCC (例)', 'Vcc 2027 Deep Safari — 動物認識スライドショー練習'], zh: ['VCC (示例)', 'Vcc 2027 Deep Safari — 动物识别幻灯片练习'], es: ['VCC (ejemplo)', 'Vcc 2027 Deep Safari — práctica de reconocimiento de animales'] },
   };
   const ALLOW = k => Object.values(EVENTS).some(e => e.mats && e.mats(k));       // 이 사이트에 있는 모든 경기장
   let EVENT = null;                                                                 // 지금 들어가 있는 종목 (null = 종목 선택 화면)
   const evAllow = k => (EVENT ? EVENTS[EVENT].mats(k) : ALLOW(k));
   // 블록 상자에서 숨기는 묶음 = 이 블록들로만 이루어진 묶음
   const HIDE_BLOCK = /^(rm_ai_|spike_ai_|rm_husky_|rm_esp_|rm_eio_|rm_es_|rm_pad_)/;
-  const lang = () => { try { return window.__wb.lang(); } catch (e) { try { return (localStorage.getItem('mscad.lang') || 'ko'); } catch (e2) { return 'ko'; } } };
-  const tx = ev => (EVENTS[ev][lang()] || (lang() === 'ko' ? EVENTS[ev].ko : EVENTS[ev].en));
-  const TITLE = () => (lang() === 'ko' ? 'Robofest 시뮬레이터' : 'Robofest Simulator');
+  // 5개 언어: ko · en · ja · zh · es (앱의 언어 설정을 따름. 앱이 아직 안 떴으면 저장된 설정 → 브라우저 언어)
+  const LANGS = ['ko', 'en', 'ja', 'zh', 'es'];
+  const MAIL = 'robot-league@naver.com';
+  const lang = () => { let v = ''; try { v = window.__wb.lang(); } catch (e) { try { v = localStorage.getItem('mscad.lang') || navigator.language || ''; } catch (e2) { } }
+    v = String(v || 'ko').slice(0, 2).toLowerCase(); return LANGS.includes(v) ? v : 'en'; };
+  const pick = o => o[lang()] || o.en;
+  const tx = ev => pick(EVENTS[ev]);
+  const UI = {
+    title: { ko: 'Robofest 시뮬레이터', en: 'Robofest Simulator', ja: 'Robofest シミュレーター', zh: 'Robofest 模拟器', es: 'Simulador Robofest' },
+    choose: { ko: '연습할 종목을 고르세요', en: 'Choose an event to practise', ja: '練習する種目を選んでください', zh: '请选择要练习的项目', es: 'Elige la prueba que quieres practicar' },
+    enter: { ko: '입장', en: 'Enter', ja: '入場', zh: '进入', es: 'Entrar' },
+    foot: { ko: '크롬에서 블록 코딩으로 로봇을 움직여 보는 연습용 시뮬레이터입니다. Robofest 공식 도구가 아닙니다.', en: 'A practice simulator: move the robot with block coding in Chrome. Not an official Robofest tool.',
+      ja: 'Chromeでブロックコーディングによりロボットを動かす練習用シミュレーターです。Robofest公式ツールではありません。', zh: '在Chrome中用积木编程让机器人动起来的练习用模拟器。并非Robofest官方工具。', es: 'Simulador de práctica: mueve el robot con programación por bloques en Chrome. No es una herramienta oficial de Robofest.' },
+    // 안내 문구 (사용자 지정): 물리엔진은 실제와 다름 + 문의 메일
+    notice: { ko: '시뮬레이터의 물리엔진은 실제와 다릅니다. 사용상의 문제가 있는 경우 {mail} 으로 연락 바랍니다.', en: "The simulator's physics engine differs from the real world. If you run into a problem using it, please contact {mail}.",
+      ja: 'シミュレーターの物理エンジンは実際とは異なります。ご利用上の問題がある場合は {mail} までご連絡ください。', zh: '模拟器的物理引擎与实际情况不同。如在使用中遇到问题，请联系 {mail}。', es: 'El motor de física del simulador no es igual a la realidad. Si tienes algún problema de uso, escribe a {mail}.' },
+    credit: { ko: '시뮬레이터는 SSMaker의 이준기 대표님의 의뢰로 제작하였습니다.', en: 'This simulator was made at the request of Mr. Lee Jun-gi (이준기), CEO of SSMaker.',
+      ja: 'このシミュレーターはSSMakerのイ・ジュンギ(이준기)代表のご依頼で制作しました。', zh: '本模拟器受SSMaker的李俊基(이준기)代表委托制作。', es: 'Este simulador se ha desarrollado por encargo de Lee Jun-gi (이준기), director de SSMaker.' },
+    // 내 로봇(.ldr) 불러오기
+    open: { ko: '🤖 내 로봇 불러오기', en: '🤖 Import my robot', ja: '🤖 自分のロボットを読み込む', zh: '🤖 导入我的机器人', es: '🤖 Importar mi robot' },
+    openTip: { ko: '직접 만든 .ldr / .mpd / .zip 로봇 파일을 불러옵니다 (창에 끌어다 놓아도 됩니다). 파일에 블록 프로그램이 들어 있으면 함께 열리고, 없으면 지금 블록을 그대로 씁니다.', en: 'Import a robot you built (.ldr / .mpd / .zip — you can also drop the file on the window). A block program in the file is opened too; otherwise your current blocks are kept.',
+      ja: '自分で作った .ldr / .mpd / .zip のロボットファイルを読み込みます(ウィンドウにドロップしてもかまいません)。ファイルにブロックプログラムがあれば一緒に開き、なければ今のブロックをそのまま使います。', zh: '导入自己制作的 .ldr / .mpd / .zip 机器人文件(也可以拖放到窗口)。文件中有积木程序时会一并打开，没有则保留当前积木。', es: 'Importa un robot hecho por ti (.ldr / .mpd / .zip; también puedes soltar el archivo en la ventana). Si el archivo trae un programa de bloques se abre también; si no, se conservan los bloques actuales.' },
+    importHint: { ko: '직접 만든 로봇(.ldr)은 종목에 입장한 뒤 "🤖 내 로봇 불러오기"로 불러옵니다.', en: 'To use a robot you built (.ldr), enter an event and press "🤖 Import my robot".', ja: '自分で作ったロボット(.ldr)は、種目に入場してから「🤖 自分のロボットを読み込む」で読み込みます。', zh: '自己制作的机器人(.ldr)请在进入项目后用“🤖 导入我的机器人”导入。', es: 'Para usar un robot hecho por ti (.ldr), entra en una prueba y pulsa «🤖 Importar mi robot».' },
+    imported: { ko: '내 로봇 "{0}"을(를) 불러왔습니다 (부품 {1}개) — 포트는 오른쪽 "포트 연결"에서 확인하세요', en: 'Imported your robot "{0}" ({1} parts) — check the ports under "Port connections" on the right', ja: '自分のロボット「{0}」を読み込みました(部品{1}個) — ポートは右側の「ポート接続」で確認してください', zh: '已导入你的机器人“{0}”(零件{1}个) — 请在右侧的“端口连接”中确认端口', es: 'Robot «{0}» importado ({1} piezas): revisa los puertos en «Conexión de puertos», a la derecha' },
+    progOnly: { ko: '프로그램 파일 "{0}"을(를) 열었습니다 — 로봇 모형이 없어 기본 로봇으로 움직입니다', en: 'Opened the program file "{0}" — it has no robot model, so the default robot is used', ja: 'プログラムファイル「{0}」を開きました — ロボットモデルがないため既定のロボットで動きます', zh: '已打开程序文件“{0}” — 其中没有机器人模型，将使用默认机器人', es: 'Archivo de programa «{0}» abierto: no trae modelo de robot, así que se usa el robot por defecto' },
+    noWheels: { ko: ' ⚠ 바퀴 모터 2개를 찾지 못해 기본 로봇으로 움직입니다.', en: ' ⚠ Two wheel motors were not found, so the default robot is used.', ja: ' ⚠ 車輪モーター2個が見つからないため、既定のロボットで動きます。', zh: ' ⚠ 未找到两个车轮电机，将使用默认机器人。', es: ' ⚠ No se han encontrado dos motores de rueda; se usa el robot por defecto.' },
+    badFile: { ko: '로봇 파일이 아닙니다 — LDraw 부품도 블록 프로그램도 없어 열지 않았습니다 (.ldr · .mpd · .zip). 지금 로봇과 블록은 그대로입니다.', en: 'That is not a robot file — it has no LDraw parts, so it was not opened (.ldr · .mpd · .zip). Your current robot and blocks are unchanged.', ja: 'ロボットファイルではありません — LDraw部品がないため開きませんでした(.ldr · .mpd · .zip)。今のロボットとブロックはそのままです。', zh: '这不是机器人文件 — 其中没有LDraw零件，因此未打开(.ldr · .mpd · .zip)。当前的机器人和积木保持不变。', es: 'Ese archivo no es un robot: no contiene piezas LDraw y no se ha abierto (.ldr · .mpd · .zip). El robot y los bloques actuales no cambian.' },
+    home: { ko: '← 종목 선택', en: '← Events', ja: '← 種目選択', zh: '← 选择项目', es: '← Pruebas' },
+    langLabel: { ko: '언어', en: 'Language', ja: '言語', zh: '语言', es: 'Idioma' },
+    noBlock: { ko: '이 시뮬레이터에 없는 블록({0})이 들어 있어 프로그램을 열지 않았습니다 — 로보메이커스 캐드에서 여세요', en: 'This program uses blocks that are not in this simulator ({0}) and was not opened — use RoboMakers CAD',
+      ja: 'このシミュレーターにないブロック({0})が含まれているため、プログラムを開きませんでした — RoboMakers CADで開いてください', zh: '程序中包含本模拟器没有的积木({0})，因此未打开 — 请在RoboMakers CAD中打开', es: 'Este programa usa bloques que no existen en este simulador ({0}) y no se ha abierto — ábrelo en RoboMakers CAD' },
+  };
+  const TITLE = () => pick(UI.title);
 
   const css = document.createElement('style');
   css.textContent = `header .modeseg,#btnNew,#btnExport,#btnCards,#aiBox,#simTrain,#simExtLink,#loadedPop{display:none!important}
@@ -43,7 +77,11 @@
 #rfLanding .rfl-name{font-size:18px;font-weight:600}
 #rfLanding .rfl-desc{font-size:13px;color:var(--muted,#5f6c7b);line-height:1.45;flex:1}
 #rfLanding .rfl-go{align-self:flex-start;background:var(--accent,#0b7fab);color:var(--accent-fg,#fff);border-radius:7px;padding:6px 14px;font-size:13px;font-weight:500}
-#rfLanding .rfl-foot{margin-top:22px;font-size:12px;color:var(--muted,#5f6c7b);text-align:center;max-width:720px;line-height:1.5}
+#rfLanding .rfl-lang{margin-top:20px;min-height:30px}
+#rfLanding .rfl-lang select{font:inherit;font-size:13px;padding:4px 8px;border:1px solid var(--line,#d5dbe2);border-radius:6px;background:var(--panel,#fff);color:inherit}
+#rfLanding .rfl-notice,#rfLanding .rfl-import,#rfLanding .rfl-credit{margin-top:6px}
+#rfLanding .rfl-notice a{color:var(--accent,#0b7fab)}
+#rfLanding .rfl-foot{margin-top:12px;font-size:12px;color:var(--muted,#5f6c7b);text-align:center;max-width:720px;line-height:1.5}
 @media (max-width:900px){#rfLanding .rfl-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:460px){#rfLanding{padding-top:16px}#rfLanding .rfl-card{min-height:150px;padding:12px}#rfLanding .rfl-name{font-size:16px}}`;
   document.head.appendChild(css);
@@ -53,13 +91,24 @@
   function landing() {
     let el = $('#rfLanding');
     if (!el) { el = document.createElement('div'); el.id = 'rfLanding'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Robofest'); document.body.appendChild(el); }
-    const ko = lang() === 'ko';
+    el.lang = lang();
     el.innerHTML = `<div class="rfl-top"><img src="logo.png" alt=""><h2>${TITLE()}</h2></div>` +
-      `<div class="rfl-sub">${ko ? '연습할 종목을 고르세요' : 'Choose an event to practise'}</div><div class="rfl-grid" role="tablist">` +
+      `<div class="rfl-sub">${pick(UI.choose)}</div><div class="rfl-grid" role="tablist">` +
       Object.keys(EVENTS).map(ev => { const [n, d] = tx(ev), e = EVENTS[ev];
-        const inner = `<span class="rfl-ico" aria-hidden="true">${ICON[ev]}</span><span class="rfl-name">${n}</span><span class="rfl-desc">${d}</span><span class="rfl-go">${ko ? '입장' : 'Enter'} →</span>`;
+        const inner = `<span class="rfl-ico" aria-hidden="true">${ICON[ev]}</span><span class="rfl-name">${n}</span><span class="rfl-desc">${d}</span><span class="rfl-go">${pick(UI.enter)} →</span>`;
         return e.href ? `<a class="rfl-card" role="tab" data-ev="${ev}" href="${e.href}">${inner}</a>` : `<button type="button" class="rfl-card" role="tab" data-ev="${ev}">${inner}</button>`; }).join('') +
-      `</div><div class="rfl-foot">${ko ? '크롬에서 블록 코딩으로 로봇을 움직여 보는 연습용 시뮬레이터입니다. Robofest 공식 도구가 아닙니다.' : 'A practice simulator: move the robot with block coding in Chrome. Not an official Robofest tool.'}</div>`;
+      `</div><div class="rfl-lang"></div><div class="rfl-foot">${pick(UI.foot)}</div>` +
+      `<div class="rfl-foot rfl-import">${pick(UI.importHint)}</div>` +
+      `<div class="rfl-foot rfl-notice">${pick(UI.notice).replace('{mail}', `<a href="mailto:${MAIL}">${MAIL}</a>`)}</div>` +
+      `<div class="rfl-foot rfl-credit">${pick(UI.credit)}</div>`;
+    // 첫 화면의 언어 고르기 = 앱의 언어 고르기(#langSel)와 같은 것 (앱이 뜬 뒤에 나타남)
+    const ls = $('#langSel'), box = el.querySelector('.rfl-lang');
+    if (ls && ls.options.length && appReady) {
+      const sel = document.createElement('select'); sel.id = 'rfLang'; sel.setAttribute('aria-label', pick(UI.langLabel));
+      for (const o of ls.options) { const c = document.createElement('option'); c.value = o.value; c.textContent = o.textContent; sel.appendChild(c); }
+      sel.value = ls.value; sel.onchange = () => { ls.value = sel.value; ls.dispatchEvent(new Event('change', { bubbles: true })); };
+      box.appendChild(sel);
+    }
     el.querySelectorAll('button[data-ev]').forEach(b => { b.onclick = () => enter(b.dataset.ev, true); });
     return el;
   }
@@ -92,7 +141,10 @@
       hb = document.createElement('button'); hb.id = 'rfHome'; hb.type = 'button'; hb.onclick = () => showLanding(true);
       const st = $('#status'); if (st && st.parentNode) st.parentNode.insertBefore(hb, st); else h.parentNode.appendChild(hb);
     }
-    const t = lang() === 'ko' ? '← 종목 선택' : '← Events'; if (hb.textContent !== t) hb.textContent = t;
+    const t = pick(UI.home); if (hb.textContent !== t) hb.textContent = t;
+    const ob = $('#btnOpen'); // "열기" → "🤖 내 로봇 불러오기"
+    if (ob) { const a = pick(UI.open), tip = pick(UI.openTip); if (ob.textContent !== a) ob.textContent = a; if (ob.title !== tip) ob.title = tip;
+      if (!ob.__rf) { ob.__rf = true; new MutationObserver(() => header()).observe(ob, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['title'] }); } }
   }
 
   // ── 경기장 목록 (종목에 맞는 것만) ──
@@ -172,8 +224,9 @@
       let prog = null;                                        // 도면에 든 블록 프로그램 (0 !MSCAD program <base64 JSON>)
       try { const m = /^0 !MSCAD program (\S+)/m.exec(text); if (m) prog = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1]), c => c.charCodeAt(0)))); } catch (e) { }
       const dt = new DataTransfer(); dt.items.add(new File([text], file.split('/').pop(), { type: 'text/plain' }));
-      inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));
-      for (let i = 0; i < 200 && (window.__cad.model === before || !(window.__cad.model.parts || []).length); i++) await new Promise(f => setTimeout(f, 50));
+      autoLoading = true;
+      inp.files = dt.files; { const e = new Event('change', { bubbles: true }); e.__rfOK = true; inp.dispatchEvent(e); }
+      for (let i = 0; i < 200 && window.__cad.model === before; i++) await new Promise(f => setTimeout(f, 50));   // 프로그램만 든 예제 도면은 부품이 0개
       await new Promise(f => setTimeout(f, 600));
       return { prog };
     } catch (e) { return false; /* 오프라인 등 — 지금 로봇으로 계속 */ }
@@ -184,21 +237,73 @@
   // ── 로봇 파일을 열면 시뮬레이터 로봇을 다시 만듦 ──
   //   캐드에서는 CAD ↔ 시뮬레이터를 오갈 때 로봇이 다시 만들어지지만, 여기에는 조립 화면이 없어서
   //   모델이 바뀐 것을 보고(열기 · 수업 도면 · ↶) 부품 그림이 다 만들어지면 시뮬레이터를 다시 엽니다.
-  let seenModel = null, seenParts = -1, busy = false;
+  let seenModel = null, seenParts = -1, busy = false, autoLoading = false;
+  // 안내: 앱이 "N개 부품 불러옴" 같은 글을 조금 뒤에 다시 쓰므로 두 번 씀
+  const say = msg => { window.__rfSim.lastMsg = msg; for (const ms of [60, 1800]) setTimeout(() => { try { if (window.__rfSim.lastMsg === msg) window.__cad.ext.status(msg); } catch (e) { } }, ms); };
+
+  // ── 내 로봇(.ldr) 불러오기: 앱에 넘기기 전에 파일을 먼저 살펴봄 ──
+  //   로봇 파일이 아닌 것(부품 줄이 하나도 없는 글 파일)을 열면 앱이 지금 로봇과 블록을 빈 모델로 바꿔 버리므로, 그런 파일은 넘기지 않고 알려 줍니다.
+  //   프로그램만 든 파일(UMC 예제 도면처럼 부품 없이 블록만 있는 .ldr)은 넘깁니다 — 앱이 기본 로봇 + 그 프로그램으로 엽니다.
+  //   부품 줄 = LDraw 의 "1 색 x y z (행렬 9개) 부품.dat". .zip 은 그대로 넘깁니다.
+  const PART_LINE = /^\s*1\s+\S+(\s+-?[0-9.eE+-]+){12}\s+\S+/m;
+  //   블록: 파일에 프로그램(0 !MSCAD program)이 있으면 그것을, 없으면 지금 블록을 그대로 씁니다. 앱에만 맡기면 때에 따라
+  //   기본 예제 블록으로 바뀌므로, 여기서 읽어 두었다가 로봇이 다 열린 뒤(watch) 블록 창에 직접 넣습니다.
+  let pending = null;                                             // { prog: 파일의 프로그램 | null, keep: 열기 전 블록 | null }
+  const putBlocks = st => { const B = window.Blockly, ws = window.__wb.ws(); B.Events.disable(); try { ws.clear(); B.serialization.workspaces.load(st, ws); } finally { B.Events.enable(); }
+    try { ws.clearUndo(); if (ws.zoomToFit) { ws.zoomToFit(); if (ws.scale > 1) { ws.setScale(1); ws.scrollCenter(); } } } catch (e) { } try { window.__wb.save(); } catch (e) { } };
+  const progOf = text => { try { const m = /^0 !MSCAD program (\S+)/m.exec(text); return m ? JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1]), c => c.charCodeAt(0)))) : null; } catch (e) { return null; } };
+  async function looksLikeRobot(files) {
+    const fs = [...(files || [])]; if (!fs.length) return false;
+    let ok = false, prog = null, zip = false;
+    for (const f of fs) {
+      if (/\.zip$/i.test(f.name)) { ok = zip = true; continue; }
+      if (f.size > 64 * 1024 * 1024) continue;
+      try { const t = await f.text(), pr = progOf(t); if (PART_LINE.test(t) || pr) { ok = true; prog = prog || pr; } } catch (e) { }   // 부품이 있거나, 프로그램만 든 파일(예제 도면)
+    }
+    if (ok && !zip) { let keep = null; try { const ws = window.__wb.ws(); if (ws.getAllBlocks(false).length) keep = window.Blockly.serialization.workspaces.save(ws); } catch (e) { } pending = { prog, keep }; }
+    else pending = null;
+    return ok;
+  }
+  function passOn(files) {
+    const inp = $('#fileIn'); if (!inp) return;
+    try { if (inp.files !== files) { const dt = new DataTransfer(); for (const f of files) dt.items.add(f); inp.files = dt.files; } } catch (e) { }
+    const ev = new Event('change', { bubbles: true }); ev.__rfOK = true; inp.dispatchEvent(ev);
+  }
+  document.addEventListener('change', e => {
+    const inp = e.target; if (!inp || inp.id !== 'fileIn' || e.__rfOK) return;
+    e.stopImmediatePropagation();
+    const files = [...(inp.files || [])];
+    looksLikeRobot(files).then(ok => { if (ok) passOn(files); else { try { inp.value = ''; } catch (e2) { } if (files.length) say(pick(UI.badFile)); } });
+  }, true);
+  document.addEventListener('drop', e => {
+    const files = e.dataTransfer && [...(e.dataTransfer.files || [])]; if (!files || !files.length) return;
+    const el = $('#rfLanding'); if (el && !el.hidden) { e.preventDefault(); e.stopImmediatePropagation(); return; }     // 종목 선택 화면에서는 받지 않음
+    e.preventDefault(); e.stopImmediatePropagation();
+    looksLikeRobot(files).then(ok => { if (ok) passOn(files); else say(pick(UI.badFile)); });
+  }, true);
+
   async function watch() {
     if (busy) return;
     let cad; try { cad = window.__cad; } catch (e) { return; }
     const M = cad && cad.model; if (!M) return;
     const n = (M.parts || []).length;
-    if (M === seenModel && n === seenParts) return;
+    if (M === seenModel && n === seenParts) {
+      return;
+    }
     try { if (cad.ext.simRunning) return; } catch (e) { }
     busy = true;
     try {
+      const mine = !autoLoading && seenModel !== null && (n > 0 || !!(pending && pending.prog));      // 사용자가 직접 연 파일 (열기 · 끌어다 놓기 · 수업 도면)
+      autoLoading = false;
       for (let i = 0; i < 150 && cad.objs && cad.objs.size < (cad.model.parts || []).length; i++) await new Promise(f => setTimeout(f, 40));
       seenModel = cad.model; seenParts = (cad.model.parts || []).length;
       try { window.__wb.enterSim(); } catch (e) { }
       await new Promise(f => setTimeout(f, 300));
       mats(); if (EVENT) pickDefault(); toolbox();
+      if (mine && pending) { const st = pending.prog || pending.keep; pending = null; if (st) { try { putBlocks(st); } catch (e) { } } }
+      if (mine && !seenParts) say(pick(UI.progOnly).replace('{0}', cad.model.name || ''));
+      else if (mine) { let warn = ''; try { const q = window.__umc.robot(); if (!q || !q.fromCad || !q.left || !q.right) warn = pick(UI.noWheels); } catch (e) { }
+        say(pick(UI.imported).replace('{0}', cad.model.name || '').replace('{1}', seenParts) + warn); }
     } finally { busy = false; }
   }
 
@@ -225,7 +330,8 @@
     const h = $('header h1'); if (h) new MutationObserver(() => header()).observe(h, { childList: true, characterData: true, subtree: true });
     const ls = $('#langSel'); if (ls) ls.addEventListener('change', () => setTimeout(() => { header(); mats(); toolbox(); const el = $('#rfLanding'); if (el && !el.hidden) landing(); }, 0));
     sim(); toolbox(); guardBlocks();
-    appReady = true; window.__rfSim.loaded = true;
+    appReady = true; { const el = $('#rfLanding'); if (el && !el.hidden) landing(); }
+    window.__rfSim.loaded = true;
     if (EVENT) await applyEvent(EVENT);
     setInterval(watch, 400);
   }
@@ -251,8 +357,7 @@
       const miss = target === ws ? missing(state) : [];
       if (!miss.length) return load0.apply(this, arguments);
       if (lastGood) { try { load0.call(this, lastGood, target, opts); } catch (e) { } }
-      const msg = lang() === 'ko' ? `이 시뮬레이터에 없는 블록(${miss.slice(0, 3).join(', ')})이 들어 있어 프로그램을 열지 않았습니다 — 로보메이커스 캐드에서 여세요`
-        : `This program uses blocks that are not in this simulator (${miss.slice(0, 3).join(', ')}) and was not opened — use RoboMakers CAD`;
+      const msg = pick(UI.noBlock).replace('{0}', miss.slice(0, 3).join(', '));
       window.__rfSim.lastMsg = msg;
       setTimeout(() => { try { window.__cad.ext.status(msg); } catch (e) { } }, 50); // 앱의 "불러옴" 안내 뒤에 보이도록
     };

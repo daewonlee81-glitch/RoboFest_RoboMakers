@@ -667,12 +667,33 @@ async def t_landing(env):
         await pg.go_back(); await pg.wait_for_timeout(800)
         g = await pg.evaluate(L)
         check(g["vis"] and g["ev"] is None, f"뒤로 가기: 종목 선택이 아님 {g}")
-        # 영어
-        await pg.evaluate("window.__rfSim.enter('bs')"); await pg.wait_for_function("window.__rfSim.ready", timeout=120000)
-        await pg.select_option("#langSel", "en"); await pg.wait_for_timeout(1200)
-        await pg.click("#rfHome")
-        names = await pg.evaluate("[...document.querySelectorAll('#rfLanding .rfl-name')].map(e => e.textContent)")
-        check(names == ["Robofest Game", "BottleSumo", "UMC (examples)", "VCC (example)"], f"영어 종목 이름: {names}")
+        # 5개 언어: 첫 화면의 언어 고르기로 바꾸면 종목 이름 · 안내 문구 · 머리말 · 보틀스모 점수판과 규정 요약이 모두 그 언어로
+        g = await pg.evaluate("({opts: [...document.querySelectorAll('#rfLang option')].map(o => o.value), notice: document.querySelector('.rfl-notice').textContent, mail: (document.querySelector('.rfl-notice a') || {}).href})")
+        check(g["opts"] == ["ko", "en", "ja", "zh", "es"], f"첫 화면 언어 목록: {g['opts']}")
+        check("물리엔진은 실제와 다릅니다" in g["notice"] and g["mail"] == "mailto:robot-league@naver.com", f"안내 문구: {g}")
+        t = await pg.evaluate("document.querySelector('#rfLanding').innerText")
+        check("SSMaker의 이준기 대표님의 의뢰로 제작" in t and "내 로봇 불러오기" in t, f"제작 안내·불러오기 안내: {t[-200:]}")
+        WANT = {"en": (["Robofest Game", "BottleSumo", "UMC (examples)", "VCC (example)"], "Enter", "physics engine", "← Events", "Start Task", "Seeding order", "facing"),
+                "ja": (["Robofest ゲーム", "ボトル相撲", "UMC (例)", "VCC (例)"], "入場", "物理エンジン", "← 種目選択", "スタート課題", "順位(シード)の基準", "向き"),
+                "zh": (["Robofest 比赛", "瓶子相扑", "UMC (示例)", "VCC (示例)"], "进入", "物理引擎", "← 选择项目", "出发任务", "排名(种子)依据", "朝"),
+                "es": (["Juego Robofest", "BottleSumo", "UMC (ejemplos)", "VCC (ejemplo)"], "Entrar", "motor de física", "← Pruebas", "Tarea de salida", "Orden de clasificación", "mirando al"),
+                "ko": (["Robofest 게임", "보틀스모", "UMC (예시)", "VCC (예시)"], "입장", "물리엔진", "← 종목 선택", "출발 과제", "순위(시드) 기준", "쪽을 봄")}
+        for lg, (names, go, phys, home, task, seed, face) in WANT.items():
+            await pg.select_option("#rfLang", lg); await pg.wait_for_timeout(1300)
+            g = await pg.evaluate("({names: [...document.querySelectorAll('#rfLanding .rfl-name')].map(e => e.textContent), go: document.querySelector('.rfl-go').textContent, notice: document.querySelector('.rfl-notice').textContent, cur: document.querySelector('#rfLang').value, title: document.title, sub: document.querySelector('.rfl-sub').textContent})")
+            check(g["names"] == names and go in g["go"] and phys in g["notice"] and "robot-league@naver.com" in g["notice"] and g["cur"] == lg, f"{lg} 첫 화면: {g}")
+            await pg.evaluate("document.querySelector('#rfLanding .rfl-card[data-ev=bs]').click()")
+            await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'bs'", timeout=120000)
+            await pg.wait_for_timeout(600)
+            g = await pg.evaluate("({home: document.querySelector('#rfHome').textContent, box: document.querySelector('#simScoreBox').innerText, sub: document.querySelector('header h1 small').textContent})")
+            check(g["home"] == home and task in g["box"] and face in g["box"] and g["sub"] == names[1], f"{lg} 보틀스모 화면: {g['home']} / {g['sub']} / {g['box'][:160]}")
+            await pg.evaluate("window.__bs.guide()"); await pg.wait_for_timeout(700)
+            t = await pg.evaluate("document.querySelector('#simScoreBox').innerText")
+            check(seed in t, f"{lg} 규정 요약: {t[:120]}")
+            if lg not in ("ko", "en"):
+                check("The run" not in t and "Start Task" not in t and "경기" not in t.split("\n")[1], f"{lg} 규정 요약에 번역 안 된 문장이 있음: {t[:200]}")
+            await pg.evaluate("window.__bs.guide()"); await pg.wait_for_timeout(400)
+            await pg.evaluate("document.querySelector('#rfHome').click()"); await pg.wait_for_timeout(500)
         check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
     finally:
         await env.close(pg)
@@ -684,7 +705,73 @@ async def t_landing(env):
         check(g["w"] <= 400 and g["cols"] == 2 and g["ok"], f"좁은 화면 첫 화면: {g}")
     finally:
         await env.close(pg)
-    return "4개 종목 · 입장 · 돌아가기 · 내 로봇 유지"
+    return "4개 종목 · 입장 · 돌아가기 · 내 로봇 유지 · 5개 언어 · 안내 문구"
+
+
+@test("import-my-robot")
+async def t_import(env):
+    """🤖 내 로봇 불러오기: 내 .ldr 을 열면 로봇만 바뀌고 블록·경기장은 그대로, 로봇 파일이 아니면 열지 않음, 종목을 바꿔도 내 로봇 유지."""
+    pg = await env.page(event="bs")
+    try:
+        ST = "({name: window.__cad.model.name, parts: window.__cad.model.parts.length, n: window.__wb.ws().getAllBlocks(false).length, mat: window.__umc.mat().key, msg: window.__rfSim.lastMsg || '', lr: [window.__umc.robot().left, window.__umc.robot().right], cad: !!window.__umc.robot().fromCad, types: [...new Set(window.__wb.ws().getAllBlocks(false).map(b => b.type))]})"
+        b = await pg.evaluate("({label: document.querySelector('#btnOpen').textContent, tip: document.querySelector('#btnOpen').title, vis: !!document.querySelector('#btnOpen').offsetWidth})")
+        check(b["vis"] and b["label"] == "🤖 내 로봇 불러오기" and ".ldr" in b["tip"], f"불러오기 버튼: {b}")
+        g0 = await pg.evaluate(ST)
+        # 1. 내 로봇(프로그램 없는 .ldr) — 로봇만 바뀜
+        mine = b"\n".join(l for l in (ROOT / "classes" / "robofest27" / "RF Robot (5).ldr").read_bytes().split(b"\n") if not l.startswith(b"0 !MSCAD program") and not l.startswith(b"0 !MSCAD sim"))
+        await pg.set_input_files("#fileIn", files=[{"name": "my robot.ldr", "mimeType": "text/plain", "buffer": mine}])
+        await pg.wait_for_function("window.__cad.model.name === 'RF Robot' && (window.__rfSim.lastMsg || '').includes('RF Robot')", timeout=60000)
+        await pg.wait_for_timeout(2500)
+        g = await pg.evaluate(ST)
+        check(g["parts"] == 146 and g["cad"] and all(g["lr"]), f"내 로봇이 시뮬레이터 로봇이 되지 않음: {g}")
+        check(g["n"] == g0["n"] and "rm_ultra_distance" in g["types"], f"블록이 바뀜: {g0['n']} → {g['n']}")
+        check(g["mat"] == "bs27_tt", f"경기장이 바뀜: {g['mat']}")
+        check("146" in g["msg"] and "⚠" not in g["msg"], f"안내: {g['msg']}")
+        st = await pg.evaluate("document.querySelector('#status').textContent")
+        check("RF Robot" in st, f"화면 안내가 남지 않음: {st}")
+        # 2. 로봇 파일이 아닌 것 — 열지 않음 (로봇 · 블록 그대로)
+        for name, body in (("notes.ldr", b"hello\nthis is not a robot\n1 2 3\n"), ("empty.ldr", b""), ("photo.txt", bytes(range(256)) * 20)):
+            await pg.set_input_files("#fileIn", files=[{"name": name, "mimeType": "text/plain", "buffer": body}])
+            await pg.wait_for_timeout(2500)
+            h = await pg.evaluate(ST)
+            check(h["name"] == "RF Robot" and h["parts"] == 146 and h["n"] == g["n"], f"{name}: 로봇·블록이 바뀜 {h['name']} {h['parts']} {h['n']}")
+            check("로봇 파일이 아닙니다" in h["msg"], f"{name}: 안내가 없음 {h['msg']}")
+        # 3. 바퀴 모터가 없는 모형 — 열리되 기본 로봇으로 움직인다고 알림
+        one = b"0 Brick\n0 Name: brick.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"
+        await pg.set_input_files("#fileIn", files=[{"name": "brick.ldr", "mimeType": "text/plain", "buffer": one}])
+        await pg.wait_for_function("(window.__rfSim.lastMsg || '').includes('⚠')", timeout=60000)
+        h = await pg.evaluate(ST)
+        check(h["parts"] == 1 and h["mat"] == "bs27_tt", f"바퀴 없는 모형: {h}")
+        # 4. 프로그램이 든 내 로봇 — 파일의 프로그램이 함께 열림
+        await pg.set_input_files("#fileIn", str(ROOT / "classes" / "robofest27" / "RF Robot (5).ldr"))
+        await pg.wait_for_function("window.__cad.model.name === 'RF Robot' && (window.__rfSim.lastMsg || '').includes('146')", timeout=60000)
+        await pg.wait_for_timeout(2500)
+        h = await pg.evaluate(ST)
+        check(h["mat"] == "bs27_tt", f"보틀스모 안에서는 경기장이 보틀스모여야 함: {h['mat']}")
+        check("rm_motor_run_for" in h["types"] and h["n"] == 4, f"파일의 프로그램이 열리지 않음: {h['n']} {h['types']}")
+        # 4-1. 종목을 바꿔도 내 로봇 그대로
+        await pg.evaluate("window.__rfSim.enter('umc')")
+        await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'umc'", timeout=120000)
+        k = await pg.evaluate(ST)
+        check(k["name"] == "RF Robot" and k["parts"] == 146 and k["n"] == 4 and k["mat"] == "umc3_jr", f"종목을 바꾸니 내 로봇이 바뀜: {k['name']} {k['parts']} {k['n']} {k['mat']}")
+        # 4-2. 프로그램만 든 파일(예제 도면) — 기본 로봇 + 그 프로그램 + 그 경기장
+        await pg.set_input_files("#fileIn", str(ROOT / "classes" / "UMC 예제" / "2 사다리 세기 (주니어).ldr"))
+        await pg.wait_for_function("window.__cad.model.name.includes('사다리') && (window.__rfSim.lastMsg || '').includes('사다리')", timeout=60000)
+        await pg.wait_for_timeout(2500)
+        h = await pg.evaluate(ST)
+        check(h["parts"] == 0 and h["n"] > 9 and h["mat"] == "umc2_jr", f"프로그램 파일: {h['parts']} {h['n']} {h['mat']}")
+        # 5. 끌어다 놓기
+        await pg.evaluate("""async b => { const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(b)], 'dropped.ldr', { type: 'text/plain' }));
+          document.querySelector('#app').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })); }""", list(mine))
+        await pg.wait_for_function("window.__cad.model.name === 'RF Robot'", timeout=60000)
+        # 6. 다른 언어
+        await pg.select_option("#langSel", "es"); await pg.wait_for_timeout(1200)
+        lab = await pg.evaluate("document.querySelector('#btnOpen').textContent")
+        check(lab == "🤖 Importar mi robot", f"스페인어 버튼: {lab}")
+        check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
+        return "내 로봇 · 잘못된 파일 3종 · 바퀴 없는 모형 · 프로그램 포함 · 프로그램만 든 파일 · 끌어다 놓기"
+    finally:
+        await env.close(pg)
 
 
 @test("vcc-page")

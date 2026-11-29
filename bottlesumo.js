@@ -14,7 +14,51 @@
   const KEY = 'bs27_tt', W = 1820, H = 750, LIMIT = 120, DELAY = 3, NB = 5;
   const BOTTLE = { r: 54, hgt: 310, mass: 1 };           // 2리터 병: 지름 약 10.8cm, 높이 약 31cm, 모래 1kg
   const lang = () => { try { return window.__wb.lang(); } catch (e) { return 'ko'; } };
-  const L = (ko, en) => (lang() === 'ko' ? ko : en);
+  // 번역: 한국어 · 영어는 L(ko, en) 에 바로 쓰고, 일본어 · 중국어 · 스페인어는 영어 문장을 열쇠로 이 표에서 찾습니다 (없으면 영어).
+  const TR = {
+    "New layout": ["新しい配置", "新布局", "Nueva disposición"],
+    "Close": ["閉じる", "关闭", "Cerrar"],
+    "Rules": ["ルール要約", "规则摘要", "Reglas"],
+    "within Junior Classic (21 cm)": ["ジュニア・クラシック(21cm)以内", "在初级经典组(21cm)以内", "dentro de Junior Classic (21 cm)"],
+    "over 21 cm — not Junior Classic, within the other divisions (30 cm)": ["21cm超 — ジュニア・クラシック不可、他の部門(30cm)以内", "超过21cm — 不能参加初级经典组，在其他组别(30cm)以内", "más de 21 cm — no vale para Junior Classic, dentro de las demás divisiones (30 cm)"],
+    "over 30 cm — not allowed in any division": ["30cm超 — どの部門でも不可", "超过30cm — 任何组别都不允许", "más de 30 cm — no permitido en ninguna división"],
+    "Robot footprint": ["ロボットの底面サイズ", "机器人底面尺寸", "Base del robot"],
+    "The run": ["競技", "比赛", "La prueba"],
+    "One robot pushes 5 bottles off the table; the time is measured (2 minutes at most, to 1/100 s).": ["ロボット1台がボトル5本をテーブルの外へ押し出す時間を計ります(最大2分、1/100秒まで)。", "一台机器人把5个瓶子推出桌面并计时(最长2分钟，精确到1/100秒)。", "Un robot empuja 5 botellas fuera de la mesa y se mide el tiempo (2 minutos como máximo, hasta 1/100 s)."],
+    "Bottles: 2-litre bottles wrapped in red paper with 1 kg of sand. Their places are announced after impound and are the same for every team.": ["ボトル: 赤い紙を巻いた2リットルボトル、砂1kg。位置はロボット預かりの後に発表され、全チーム同じです。", "瓶子：包着红纸的2升瓶，装1kg沙子。位置在机器人封存后公布，所有队伍相同。", "Botellas: botellas de 2 litros envueltas en papel rojo con 1 kg de arena. Su posición se anuncia después del depósito de los robots y es la misma para todos los equipos."],
+    "The judge announces the robot place and direction, the same for all Time Trials of the event.": ["ロボットの位置と向きは審判が発表し、その大会のすべてのタイムトライアルで同じです。", "机器人的位置和方向由裁判公布，在该赛事的所有计时赛中相同。", "El juez anuncia la posición y la orientación del robot, iguales en todas las contrarreloj del evento."],
+    "Table: about 75 × 182 cm, light colour, dark floor. Exact size, colour, brightness and edge shape are unknown until the day.": ["テーブル: 約75 × 182 cm、明るい色、床は暗い色。正確なサイズ・色・明るさ・角の形は当日発表。", "桌子：约75 × 182 cm，浅色，地面为深色。准确的尺寸、颜色、亮度和边角形状当天公布。", "Mesa: unos 75 × 182 cm, color claro, suelo oscuro. El tamaño, el color, el brillo y la forma del borde exactos se conocen el día de la competición."],
+    "Start": ["スタート", "出发", "Salida"],
+    "After the start button the robot must not move for 3 seconds (Start Task).": ["スタートボタンを押してから3秒間は動いてはいけません(スタート課題)。", "按下开始按钮后3秒内不得移动(出发任务)。", "Tras pulsar el botón de inicio, el robot no debe moverse durante 3 segundos (tarea de salida)."],
+    "All values are pre-programmed. Only one button press on the table.": ["値はすべて事前にプログラムに入れておきます。テーブルの上ではスタートボタンを1回押すだけです。", "所有数值都要事先写进程序。在桌面上只能按一次开始按钮。", "Todos los valores se programan de antemano. Sobre la mesa solo se pulsa un botón para empezar."],
+    "When timing stops": ["計時が止まるとき", "计时停止的时刻", "Cuándo se detiene el tiempo"],
+    "The fifth bottle falls → Completion Time": ["5本目のボトルが落ちる → 完了タイム", "第5个瓶子落下 → 完成时间", "Cae la quinta botella → tiempo de finalización"],
+    "The robot falls → Survival Time (bottle count is recorded too)": ["ロボットが落ちる → 生存タイム(落としたボトル数も記録)", "机器人掉落 → 生存时间(同时记录推下的瓶数)", "Cae el robot → tiempo de supervivencia (también se anota el número de botellas)"],
+    "Still on the table at 2 minutes → 120 s Survival Time": ["2分までテーブルの上にいる → 生存タイム120秒", "到2分钟时仍在桌上 → 生存时间120秒", "Sigue en la mesa a los 2 minutos → 120 s de supervivencia"],
+    "After any bottle is pushed off the robot must stay intact on the table for 3 seconds (not counted in the time).": ["ボトルを落とした後、ロボットは3秒間テーブルの上に壊れずに残らなければなりません(この3秒は記録に含めません)。", "推下瓶子后，机器人必须完好地留在桌上3秒(这3秒不计入成绩)。", "Después de tirar una botella, el robot debe permanecer intacto sobre la mesa 3 segundos (no cuentan en el tiempo)."],
+    "Seeding order — top first": ["順位(シード)の基準 — 上から順に", "排名(种子)依据 — 从上到下", "Orden de clasificación — de arriba abajo"],
+    "① Start Task  ② number of bottles  ③ staying 3 s after a bottle  ④ Completion or Survival Time": ["① スタート課題の達成  ② 落としたボトル数  ③ ボトルを落とした後3秒の生存  ④ 完了タイムまたは生存タイム", "① 完成出发任务  ② 推下的瓶数  ③ 推下瓶子后生存3秒  ④ 完成时间或生存时间", "① Tarea de salida  ② número de botellas  ③ permanecer 3 s tras una botella  ④ tiempo de finalización o de supervivencia"],
+    "Simulator: bottles are pushed in a simplified way. Head-to-head games are not included.": ["シミュレーター: ボトルは押して動かす簡易モデルです。対戦(head-to-head)は含まれていません。", "模拟器：瓶子按简化方式被推动。不包含对战(head-to-head)。", "Simulador: las botellas se empujan de forma simplificada. No incluye los enfrentamientos (head-to-head)."],
+    "① Start Task — no movement for 3 s": ["① スタート課題 — 3秒間動かない", "① 出发任务 — 3秒内不移动", "① Tarea de salida — sin moverse 3 s"],
+    " s": ["秒", "秒", " s"],
+    "② Bottles off the table": ["② 落としたボトル", "② 推下的瓶子", "② Botellas fuera de la mesa"],
+    "③ On the table 3 s after a bottle": ["③ ボトルを落とした後3秒生存", "③ 推下瓶子后生存3秒", "③ En la mesa 3 s tras una botella"],
+    "④ Time": ["④ タイム", "④ 时间", "④ Tiempo"],
+    "checking 3 s survival…": ["3秒生存を確認中…", "正在确认3秒生存…", "comprobando los 3 s…"],
+    "④ Completion Time": ["④ 完了タイム", "④ 完成时间", "④ Tiempo de finalización"],
+    "All 5 bottles are off, but the robot fell within 3 s (penalised).": ["ボトル5本をすべて落としましたが、3秒以内にロボットが落ちました(減点)。", "5个瓶子都推下了，但机器人在3秒内掉落(扣分)。", "Las 5 botellas están fuera, pero el robot cayó antes de 3 s (penalización)."],
+    "Complete! All 5 bottles are off.": ["完了！ボトル5本をすべて落としました。", "完成！5个瓶子全部推下。", "¡Completado! Las 5 botellas están fuera."],
+    "④ Survival Time": ["④ 生存タイム", "④ 生存时间", "④ Tiempo de supervivencia"],
+    "The robot fell off the table — run over.": ["ロボットがテーブルから落ちました — ラン終了。", "机器人从桌上掉落 — 本轮结束。", "El robot cayó de la mesa — fin de la prueba."],
+    "Two minutes are up.": ["2分が経過しました。", "2分钟已到。", "Se acabaron los dos minutos."],
+    "The program ended at {0} s — the robot stays on the table, so 120 s Survival Time is recorded.": ["プログラムが{0}秒で終了しました — ロボットはテーブルに残っているので、生存タイム120秒として記録されます。", "程序在{0}秒结束 — 机器人仍在桌上，因此记为生存时间120秒。", "El programa terminó a los {0} s — el robot sigue en la mesa, así que se anotan 120 s de supervivencia."],
+    "Robot": ["ロボット", "机器人", "Robot"],
+    "facing {0}": ["{0}向き", "朝{0}", "mirando al {0}"],
+    "Push the 5 bottles off the table as fast as you can without falling (2 min max)": ["ボトル5本をできるだけ速くテーブルの外へ押し出し、ロボットは落ちないこと(最大2分)", "尽快把5个瓶子推出桌面，机器人不能掉落(最长2分钟)", "Empuja las 5 botellas fuera de la mesa lo más rápido posible sin caerte (máx. 2 min)"],
+    "Push the 5 bottles off the table as fast as possible": ["ボトル5本をできるだけ速くテーブルの外へ押し出す", "尽快把5个瓶子推出桌面", "Empuja las 5 botellas fuera de la mesa lo más rápido posible"],
+  };
+  const LI = { ja: 0, zh: 1, es: 2 };
+  const L = (ko, en) => { const g = String(lang() || 'ko').slice(0, 2); if (g === 'ko') return ko; const t = g in LI ? TR[en] : null; return t ? t[LI[g]] : en; };
   const esc = U.esc || (s => String(s));
   const ri = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
   const LABEL = 'BottleSumo 2027 · 타임 트라이얼', GROUP = 'Robofest 2027 BottleSumo';
@@ -22,7 +66,7 @@
     U.i18n[LABEL] = ['BottleSumo 2027 · Time Trial', 'BottleSumo 2027 · タイムトライアル', 'BottleSumo 2027 · 计时赛', 'BottleSumo 2027 · Contrarreloj'];
     U.i18n[GROUP] = [GROUP, GROUP, GROUP, GROUP];
   }
-  const DIRS = [['북', 'north'], ['북동', 'north-east'], ['동', 'east'], ['남동', 'south-east'], ['남', 'south'], ['남서', 'south-west'], ['서', 'west'], ['북서', 'north-west']];
+  const DIRS = [['북', 'north', '北', '北', 'norte'], ['북동', 'north-east', '北東', '东北', 'noreste'], ['동', 'east', '東', '东', 'este'], ['남동', 'south-east', '南東', '东南', 'sureste'], ['남', 'south', '南', '南', 'sur'], ['남서', 'south-west', '南西', '西南', 'suroeste'], ['서', 'west', '西', '西', 'oeste'], ['북서', 'north-west', '北西', '西北', 'noroeste']];   // ko · en · ja · zh · es
 
   // ───── 배치 (경기장 좌표 mm: 가운데가 0, x = 동쪽 +, z = 남쪽 +) ─────
   //   로봇: 가장자리에서 22cm 이상 안쪽, 방향은 45° 단위. 병: 가장자리에서 12cm 이상 안쪽, 서로 25cm 이상, 로봇에서 32cm 이상.
@@ -129,8 +173,8 @@
       else if (r.end.kind === 'done') { rec = row(true, esc(L('④ 완료 시간', '④ Completion Time')) + ` <b>${sec(r.time)}${L('초', ' s')}</b>`); state = r.surv === false ? L('병 5개를 모두 떨어뜨렸지만 3초 안에 로봇이 떨어졌습니다 (감점).', 'All 5 bottles are off, but the robot fell within 3 s (penalised).') : L('완료! 병 5개를 모두 떨어뜨렸습니다.', 'Complete! All 5 bottles are off.'); }
       else if (r.end.kind === 'fell') { rec = row(false, esc(L('④ 생존 시간', '④ Survival Time')) + ` <b>${sec(r.time)}${L('초', ' s')}</b>`); state = L('로봇이 테이블에서 떨어졌습니다 — 런 종료.', 'The robot fell off the table — run over.'); }
       else if (r.end.kind === 'limit') { rec = row(null, esc(L('④ 생존 시간', '④ Survival Time')) + ` <b>120.00${L('초', ' s')}</b>`); state = L('2분이 지났습니다.', 'Two minutes are up.'); }
-      else { rec = row(null, esc(L('④ 생존 시간', '④ Survival Time')) + ` <b>120.00${L('초', ' s')}</b>`); state = L(`프로그램이 ${sec(r.end.at)}초에 끝났습니다 — 로봇이 테이블에 남아 있으므로 120초 생존으로 기록됩니다.`, `The program ended at ${sec(r.end.at)} s — the robot stays on the table, so 120 s Survival Time is recorded.`); }
-      const d = DIRS[l.rob.d], pos = `${L('로봇', 'Robot')} x ${((l.rob.x + W / 2) / 10).toFixed(0)}cm · y ${((l.rob.z + H / 2) / 10).toFixed(0)}cm · ${L(d[0] + '쪽을 봄', 'facing ' + d[1])}`;
+      else { rec = row(null, esc(L('④ 생존 시간', '④ Survival Time')) + ` <b>120.00${L('초', ' s')}</b>`); state = L('프로그램이 {0}초에 끝났습니다 — 로봇이 테이블에 남아 있으므로 120초 생존으로 기록됩니다.', 'The program ended at {0} s — the robot stays on the table, so 120 s Survival Time is recorded.').replace('{0}', sec(r.end.at)); }
+      const d = DIRS[l.rob.d], pos = `${L('로봇', 'Robot')} x ${((l.rob.x + W / 2) / 10).toFixed(0)}cm · y ${((l.rob.z + H / 2) / 10).toFixed(0)}cm · ${L('{0}쪽을 봄', 'facing {0}').replace('{0}', d[{ ko: 0, en: 1, ja: 2, zh: 3, es: 4 }[String(lang() || 'ko').slice(0, 2)] ?? 1])}`;
       const note = robotNote();
       const html = `<div style="display:block;line-height:1.45;max-width:470px"><b>${esc(U.T(LABEL))}</b>${btns()}<br>` +
         `<span style="font-weight:400">${esc(L('병 5개를 가장 빨리 테이블 밖으로 밀어내고, 로봇은 떨어지지 않기 (최대 2분)', 'Push the 5 bottles off the table as fast as you can without falling (2 min max)'))}</span><br>` +
