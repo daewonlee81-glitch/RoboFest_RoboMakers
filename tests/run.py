@@ -1,0 +1,584 @@
+#!/usr/bin/env python3
+"""Robofest 시뮬레이터 자동 테스트.
+
+    python tests/run.py            # 전체 (약 3~5분)
+    python tests/run.py -k sync    # 이름에 sync 가 들어간 테스트만
+
+필요: pip install playwright && python -m playwright install chromium   (다른 Chrome: CHROME=/path/to/chrome)
+하나라도 실패하면 종료 코드 1. 결과 요약: tests/_out/result.json
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import hashlib
+import http.server
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+from functools import partial
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "tests" / "_out"
+TESTS: list[tuple[str, object]] = []
+MATS = ["rf27_jr", "rf27_sr"] + [f"umc{n}_{d}" for n in range(1, 6) for d in ("jr", "sr")]
+# 독립판에 없어야 하는 것
+NO_GLOBALS = "__vla __bc __vlaviz __nnviz __trainModel __husky __real __overcam __othelloAI __line2 __cadx __mech __axes __backup".split()
+NO_SCRIPTS = "huskylens.js trainmodel.js line2.js nnviz.js vla.js bc.js vlaviz.js real.js overcam.js othelloai.js cadx.js cadmech.js axes.js backup.js".split()
+NO_BLOCK_PREFIX = ("rm_ai_", "spike_ai_", "rm_husky_", "rm_esp_", "rm_eio_", "rm_es_", "rm_vla_", "rm_nn_")
+NO_BUTTONS = ["modeCad", "btnNew", "btnExport", "btnCards", "aiOnOff", "simTrain", "simExtLink", "loadedPop"]
+
+
+def test(name: str):
+    def deco(fn):
+        TESTS.append((name, fn))
+        return fn
+    return deco
+
+
+class Fail(AssertionError):
+    pass
+
+
+def check(cond, msg):
+    if not cond:
+        raise Fail(msg)
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+class Env:
+    def __init__(self, pw, base):
+        self.pw, self.base, self.browser = pw, base, None
+
+    async def launch(self):
+        args = ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
+        self.browser = await self.pw.chromium.launch(executable_path=os.environ.get("CHROME") or None, args=args)
+
+    async def page(self, width=1500, storage=None, lang="ko"):
+        """깨끗한 브라우저 창에서 사이트를 열고 준비(window.__rfSim.ready)될 때까지 기다림."""
+        ctx = await self.browser.new_context(viewport={"width": width, "height": 950}, locale="ko-KR", accept_downloads=True)
+        if storage:
+            await ctx.add_init_script("(s => { try { for (const [k, v] of Object.entries(s)) if (localStorage.getItem.call(localStorage, k) == null) Storage.prototype.setItem.call(localStorage, k, v); } catch (e) {} })(%s)" % json.dumps(storage))
+        pg = await ctx.new_page()
+        pg.errors, pg.bad = [], []
+        pg.on("pageerror", lambda e: pg.errors.append(str(e)))
+        pg.on("response", lambda r: pg.bad.append(f"{r.status} {r.url}") if r.status >= 400 else None)
+        pg.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
+        await pg.goto(self.base + "/index.html")
+        await pg.wait_for_function("window.__rfSim && window.__rfSim.ready", timeout=240000)
+        await pg.wait_for_timeout(800)
+        return pg
+
+    async def close(self, pg):
+        with contextlib.suppress(Exception):
+            await pg.context.close()
+
+
+VIS = "e => !!(e && (e.offsetWidth || e.offsetHeight))"
+
+
+# ───────────────────────── 파일 ─────────────────────────
+@test("js-syntax")
+async def t_syntax(env):
+    node = shutil.which("node")
+    if not node:
+        return "건너뜀 (node 없음)"
+    bad = []
+    files = [p for p in ROOT.glob("*.js") if p.name != "data.js"]
+    for p in files:
+        r = subprocess.run([node, "--check", str(p)], capture_output=True, text=True)
+        if r.returncode:
+            bad.append(p.name)
+    check(not bad, f"문법 오류: {bad}")
+    return f"{len(files)}개 파일"
+
+
+@test("files-excluded")
+async def t_files(env):
+    """뺀 기능의 파일이 저장소와 index.html 에 없는지, 제외한 큰 폴더가 없는지."""
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    have = [f for f in NO_SCRIPTS if (ROOT / f).exists() or f'src="{f}' in html]
+    check(not have, f"빼야 할 파일이 있음: {have}")
+    for d in ("vendor/mediapipe", "vendor/apriltag", "vla-helper", "tools/real2sim"):
+        check(not (ROOT / d).exists(), f"빼야 할 폴더가 있음: {d}")
+    check(html.index("robofest-pre.js") < html.index('src="app.js'), "robofest-pre.js 는 app.js 보다 먼저")
+    check(html.rindex("<script") == html.index('<script src="robofest.js"'), "robofest.js 는 맨 끝")
+
+
+# ───────────────────────── 빌드 스크립트 안전성 ─────────────────────────
+def tree_hash(root: Path) -> str:
+    h = hashlib.sha256()
+    for p in sorted(root.rglob("*")):
+        if ".git" in p.parts:
+            continue
+        h.update(str(p.relative_to(root)).encode())
+        if p.is_symlink():
+            h.update(b"L" + os.readlink(p).encode())
+        elif p.is_file():
+            h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+def fake_cad(d: Path, scripts=None):
+    """빌드 스크립트가 요구하는 모양의 작은 가짜 캐드 저장소."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import importlib
+    S = importlib.import_module("sync_from_cad")
+    for rel in S.COPY:
+        p = d / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_text("// " + rel, encoding="utf-8")
+    for sub, exts in S.COPY_DIRS.items():
+        (d / sub).mkdir(parents=True, exist_ok=True); (d / sub / ("a" + exts[0])).write_text("0 x", encoding="utf-8")
+    names = scripts if scripts is not None else [f for f in S.COPY if f.endswith(".js") and not f.startswith("vendor/")] + sorted(S.DROP_SCRIPTS)
+    (d / "index.html").write_text("<!doctype html>\n<html><head>" + S.TITLE_OLD[0] + "\n" + S.TITLE_OLD[1] + "</head><body>\n"
+                                  + "".join(f'<script src="{n}?v=1"></script>\n' for n in names) + "\n</html>", encoding="utf-8")
+    return S
+
+
+def fake_site(d: Path):
+    (d / "tools").mkdir(parents=True)
+    shutil.copy(ROOT / "tools" / "sync_from_cad.py", d / "tools" / "sync_from_cad.py")
+    for f in ("robofest.js", "robofest-pre.js"):
+        (d / f).write_text("// mine " + f, encoding="utf-8")
+    (d / "README.md").write_text("mine", encoding="utf-8")
+
+
+def run_sync(site: Path, *args):
+    return subprocess.run([sys.executable, str(site / "tools" / "sync_from_cad.py"), *map(str, args)], capture_output=True, text=True, timeout=120)
+
+
+@test("sync-safety")
+async def t_sync_safety(env):
+    """tools/sync_from_cad.py: 원본을 안 건드림 · 목록 밖 파일을 안 건드림 · 틀리면 아무것도 안 바꿈 · 링크/경로 탈출 거부."""
+    tmp = Path(tempfile.mkdtemp(prefix="sync-"))
+    n = 0
+    try:
+        cad, site, outside = tmp / "cad", tmp / "site", tmp / "outside"
+        cad.mkdir(); outside.mkdir(); (outside / "secret.txt").write_text("SECRET", encoding="utf-8")
+        S = fake_cad(cad); fake_site(site)
+        h_cad, h_out = tree_hash(cad), tree_hash(outside)
+
+        # 1. --dry-run · --check 는 아무것도 쓰지 않는다
+        h0 = tree_hash(site)
+        r = run_sync(site, cad, "--dry-run"); check(r.returncode == 0 and tree_hash(site) == h0, f"--dry-run 이 파일을 바꿈 / {r.stderr}")
+        r = run_sync(site, cad, "--check"); check(r.returncode == 1 and tree_hash(site) == h0, "--check 가 파일을 바꾸거나 다름을 못 알림"); n += 2
+
+        # 2. 정상 실행: 목록의 파일만 생기고, 내 파일은 그대로, 원본·바깥은 그대로
+        r = run_sync(site, cad); check(r.returncode == 0, f"정상 실행 실패: {r.stderr}")
+        made = {str(p.relative_to(site)) for p in site.rglob("*") if p.is_file()}
+        allowed = set(S.COPY) | {"index.html", "CAD_VERSION", "robofest.js", "robofest-pre.js", "README.md", "tools/sync_from_cad.py"} | {f"{d}/a{e[0]}" for d, e in S.COPY_DIRS.items()}
+        check(made <= allowed, f"목록에 없는 파일이 생김: {sorted(made - allowed)}")
+        check((site / "robofest.js").read_text() == "// mine robofest.js" and (site / "README.md").read_text() == "mine", "내 파일이 바뀜")
+        check(tree_hash(cad) == h_cad and tree_hash(outside) == h_out, "원본 또는 바깥 폴더가 바뀜")
+        check(not [p for p in site.rglob(".sync-*")], "임시 파일이 남음")
+        html = (site / "index.html").read_text(encoding="utf-8")
+        check(not any(f'src="{d}' in html for d in S.DROP_SCRIPTS) and html.count("robofest.js") == 1 and html.count("robofest-pre.js") == 1, "index.html 변환 이상")
+        r = run_sync(site, cad, "--check"); check(r.returncode == 0, "가져온 직후인데 --check 가 다르다고 함")
+        r = run_sync(site, cad); check(r.returncode == 0 and "0개 바뀜" in r.stdout, "두 번째 실행에서 또 바뀜 (같은 결과가 아님)"); n += 6
+
+        # 3. 틀린 입력이면 아무것도 바꾸지 않고 멈춘다 (종료 코드 2)
+        def refused(what, *args, src=cad):
+            nonlocal n
+            h = tree_hash(site)
+            r = run_sync(site, *(args or (src,)))
+            check(r.returncode == 2, f"{what}: 멈추지 않음 (코드 {r.returncode}) {r.stdout[-200:]}")
+            check(tree_hash(site) == h, f"{what}: 멈췄는데 파일이 바뀌어 있음")
+            check(tree_hash(cad) == h_cad and tree_hash(outside) == h_out, f"{what}: 원본·바깥이 바뀜")
+            n += 1
+
+        refused("자기 자신을 원본으로", site)
+        refused("자기 안의 폴더를 원본으로", site / "tools")
+        refused("자기를 품은 폴더를 원본으로", tmp)
+        refused("캐드가 아닌 폴더", outside)
+        refused("없는 폴더", tmp / "nope")
+
+        # 원본 파일 하나가 없을 때: 다른 파일도 바뀌면 안 됨 (먼저 다른 파일을 바꿔 두어 '부분 적용'을 잡음)
+        (cad / "umc.js").write_text("// changed", encoding="utf-8"); keep = (cad / "rfguide.js").read_bytes(); (cad / "rfguide.js").unlink()
+        h_cad = tree_hash(cad); refused("원본 파일 없음")
+        check((site / "umc.js").read_text() == "// umc.js", "일부만 적용됨")
+        (cad / "rfguide.js").write_bytes(keep); (cad / "umc.js").write_text("// umc.js", encoding="utf-8"); h_cad = tree_hash(cad)
+
+        # 원본 안의 심볼릭 링크 (바깥 비밀 파일을 가리킴)
+        (cad / "fixes.js").unlink(); os.symlink(outside / "secret.txt", cad / "fixes.js"); h_cad = tree_hash(cad)
+        refused("원본 파일이 바깥을 가리키는 링크")
+        check("SECRET" not in "".join(p.read_text(errors="ignore") for p in site.rglob("*") if p.is_file() and p.stat().st_size < 10000), "바깥 파일 내용이 들어옴")
+        (cad / "fixes.js").unlink(); (cad / "fixes.js").write_text("// fixes.js", encoding="utf-8")
+        shutil.rmtree(cad / "classes" / "robofest27"); os.symlink(outside, cad / "classes" / "robofest27"); h_cad = tree_hash(cad)
+        refused("원본 폴더가 바깥을 가리키는 링크")
+        os.unlink(cad / "classes" / "robofest27"); (cad / "classes" / "robofest27").mkdir(); (cad / "classes" / "robofest27" / "a.ldr").write_text("0 x", encoding="utf-8"); h_cad = tree_hash(cad)
+
+        # 대상 쪽이 링크일 때 (바깥 파일을 덮어쓰면 안 됨)
+        (cad / "umc.js").write_text("// new umc", encoding="utf-8"); h_cad = tree_hash(cad)
+        (site / "umc.js").unlink(); os.symlink(outside / "secret.txt", site / "umc.js")
+        refused("대상 파일이 바깥을 가리키는 링크")
+        check((outside / "secret.txt").read_text() == "SECRET", "바깥 파일을 덮어씀")
+        os.unlink(site / "umc.js"); (site / "umc.js").write_text("// umc.js", encoding="utf-8")
+        shutil.rmtree(site / "vendor" / "media"); os.symlink(outside, site / "vendor" / "media")
+        refused("대상 폴더가 바깥을 가리키는 링크")
+        check(sorted(p.name for p in outside.iterdir()) == ["secret.txt"], "바깥 폴더에 파일을 씀")
+        os.unlink(site / "vendor" / "media")
+        (cad / "umc.js").write_text("// umc.js", encoding="utf-8"); h_cad = tree_hash(cad)
+
+        # index.html 이 달라졌을 때
+        good = (cad / "index.html").read_text(encoding="utf-8")
+        for what, bad in (("캐드에 새 스크립트", good.replace("</html>", '<script src="brandnew.js"></script>\n</html>')),
+                          ("뺄 스크립트가 없음", good.replace('<script src="vla.js?v=1"></script>\n', "")),
+                          ("제목이 바뀜", good.replace(S.TITLE_OLD[0], "<title>x</title>")),
+                          ("UTF-8 아님", None)):
+            if bad is None:
+                (cad / "index.html").write_bytes(b"\xff\xfe\x00bad")
+            else:
+                (cad / "index.html").write_text(bad, encoding="utf-8")
+            h_cad = tree_hash(cad); refused("index.html — " + what)
+        (cad / "index.html").write_text(good, encoding="utf-8"); h_cad = tree_hash(cad)
+
+        # 이상한 파일 이름 · 인자
+        (cad / "classes" / "robofest27" / ".hidden.ldr").write_text("0", encoding="utf-8"); h_cad = tree_hash(cad)
+        refused("숨김 파일 이름")
+        (cad / "classes" / "robofest27" / ".hidden.ldr").unlink(); h_cad = tree_hash(cad)
+        h = tree_hash(site); r = run_sync(site, cad, "--check", "--dry-run"); check(r.returncode == 2 and tree_hash(site) == h, "--check 와 --dry-run 을 같이 쓰면 거부해야 함"); n += 1
+        h = tree_hash(site); r = run_sync(site); check(r.returncode == 2 and tree_hash(site) == h, "인자 없이 실행하면 거부해야 함"); n += 1
+
+        # 4. 다 고친 뒤에는 다시 정상
+        r = run_sync(site, cad); check(r.returncode == 0, f"복구 뒤 실행 실패: {r.stderr}"); n += 1
+        # 5. 스크립트가 셸·네트워크·삭제를 쓰지 않는지 (소스 점검)
+        src = (ROOT / "tools" / "sync_from_cad.py").read_text(encoding="utf-8")
+        for word in ("import subprocess", "os.system", "os.popen", "os.exec", "os.spawn", "rmtree", "os.remove", "urllib", "requests", "socket", "eval(", "exec(", "pickle", "__import__"):
+            check(word not in src, f"빌드 스크립트에 {word} 가 있음")
+        check(src.count("os.unlink(") == 1, "지우는 것은 실패했을 때 자기 임시 파일(.sync-*)뿐이어야 함"); n += 1
+        # 6. 캐드 저장소의 git 설정에 명령이 들어 있어도 실행되지 않는다 (git 을 실행하지 않고 커밋 번호만 읽음)
+        g = cad / ".git"; (g / "refs" / "heads").mkdir(parents=True)
+        (g / "HEAD").write_text("ref: refs/heads/main\n"); (g / "refs" / "heads" / "main").write_text("a" * 40 + "\n")
+        mark = outside / "pwned"
+        (g / "config").write_text(f'[core]\n\tfsmonitor = "touch {mark}"\n\tpager = "touch {mark}"\n\tsshCommand = "touch {mark}"\n[alias]\n\trev-parse = "!touch {mark}"\n')
+        (cad / "umc.js").write_text("// umc v2", encoding="utf-8")
+        r = run_sync(site, cad); check(r.returncode == 0, f"git 폴더가 있을 때 실패: {r.stderr}")
+        check(not mark.exists(), "캐드 저장소의 git 설정에 든 명령이 실행됨")
+        check((site / "CAD_VERSION").read_text().strip() == "a" * 40, "커밋 번호를 못 읽음")
+        (g / "HEAD").write_text("ref: refs/heads/../../../../outside/secret.txt\n"); (cad / "umc.js").write_text("// umc v3", encoding="utf-8")
+        r = run_sync(site, cad); check(r.returncode == 0 and (site / "CAD_VERSION").read_text().strip() == "unknown", "이상한 HEAD 를 따라감"); n += 3
+        return f"{n}가지 확인"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test("sync-up-to-date")
+async def t_sync_real(env):
+    """가져온 파일이 손대지 않은 그대로인지 (CAD=../mindstorms-cad 가 있을 때만)."""
+    cad = Path(os.environ.get("CAD") or ROOT.parent / "mindstorms-cad")
+    if not (cad / "app.js").is_file():
+        return "건너뜀 (캐드 저장소 없음 — CAD=경로)"
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / "sync_from_cad.py"), str(cad), "--check"], capture_output=True, text=True)
+    check(r.returncode == 0, "캐드와 다름: " + r.stdout.strip()[-300:])
+    return r.stdout.strip().splitlines()[-1]
+
+
+# ───────────────────────── 화면 ─────────────────────────
+@test("page-load")
+async def t_load(env):
+    pg = await env.page()
+    try:
+        g = await pg.evaluate("""({sim: document.body.classList.contains('sim'), mats: window.__rfSim.mats(), sel: document.querySelector('#simMat').value,
+          cur: window.__umc.mat() && window.__umc.mat().key, parts: window.__cad.model.parts.length, name: window.__cad.model.name,
+          h1: document.querySelector('header h1').firstChild.textContent, title: document.title, keys: Object.keys(localStorage),
+          robot: (() => { const q = window.__umc.robot(); return q ? [q.left, q.right, (q.sensors || []).filter(s => s.kind === 'color').length] : null; })()})""")
+        check(g["sim"], "시뮬레이터 화면으로 시작하지 않음")
+        check(g["mats"] == MATS, f"경기장 목록이 다름: {g['mats']}")
+        check(g["sel"] == "rf27_jr" and g["cur"] == "rf27_jr", f"기본 경기장이 RoboPetCare 주니어가 아님: {g['sel']} / {g['cur']}")
+        check(g["parts"] > 50 and g["name"] == "RF Robot", f"RF Robot 이 열리지 않음: {g['name']} 부품 {g['parts']}")
+        check(g["robot"] and g["robot"][0] and g["robot"][1] and g["robot"][2] >= 2, f"시뮬레이터 로봇이 RF Robot 이 아님: {g['robot']}")
+        check(g["h1"] == "Robofest 시뮬레이터" and "Robofest" in g["title"], f"제목: {g['h1']} / {g['title']}")
+        check(g["keys"] and all(k.startswith("rfsim:") for k in g["keys"]), f"자동 저장 이름이 캐드와 섞임: {g['keys']}")
+        check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
+        check(not pg.bad, f"못 받은 파일: {pg.bad[:3]}")
+        return f"부품 {g['parts']}개"
+    finally:
+        await env.close(pg)
+
+
+@test("no-excluded-features")
+async def t_excluded(env):
+    """뺀 기능(AI 카메라 · 허스키렌즈 · ESP32 · VLA · 학습 · 조립 화면)이 화면·블록 상자에 없는지."""
+    pg = await env.page()
+    try:
+        g = await pg.evaluate("""([G, B, P]) => { const vis = %s; const tb = window.__wb.ws().getToolbox();
+          const cats = tb.getToolboxItems().filter(i => i.getName && i.isVisible()).map(i => ({ n: i.getName(), t: (Array.isArray(i.getContents()) ? i.getContents() : []).map(x => x.type).filter(Boolean) }));
+          return { globals: G.filter(g => g in window), buttons: B.filter(id => vis(document.getElementById(id))),
+            blocks: cats.flatMap(c => c.t.filter(t => P.some(p => t.startsWith(p))).map(t => c.n + ':' + t)), cats: cats.map(c => c.n),
+            vcc: (document.querySelector('#rfVcc') || {}).href || '', text: document.body.innerText } }""" % VIS, [NO_GLOBALS, NO_BUTTONS, list(NO_BLOCK_PREFIX)])
+        check(not g["globals"], f"뺀 기능의 코드가 남아 있음: {g['globals']}")
+        check(not g["buttons"], f"뺀 버튼이 보임: {g['buttons']}")
+        check(not g["blocks"], f"뺀 블록이 블록 상자에 있음: {g['blocks'][:5]}")
+        check({"시작", "모터", "주행", "센서", "제어", "변수"} <= set(g["cats"]), f"기본 블록 묶음이 없음: {g['cats']}")
+        for word in ("AI 카메라", "허스키렌즈", "ESP32", "VLA", "조립카드"):
+            check(word not in g["text"], f"화면에 '{word}' 글자가 보임")
+        check(g["vcc"].endswith("/vcc.html"), "Vcc 연결이 없음")
+        return f"블록 묶음 {len(g['cats'])}개"
+    finally:
+        await env.close(pg)
+
+
+@test("fields-all")
+async def t_mats(env):
+    """경기장 12개를 하나씩 골라 오류 없이 그려지는지."""
+    pg = await env.page()
+    try:
+        bad = []
+        for v in MATS:
+            n0 = len(pg.errors)
+            await pg.select_option("#simMat", v)
+            await pg.wait_for_timeout(700)
+            ok = await pg.evaluate("window.__umc.mat() && window.__umc.mat().key")
+            if ok != v or len(pg.errors) > n0:
+                bad.append(f"{v}: {pg.errors[n0:n0 + 1] or ok}")
+        check(not bad, "오류난 경기장: " + "; ".join(bad))
+        check(not pg.bad, f"못 받은 파일: {pg.bad[:3]}")
+        return f"{len(MATS)}개"
+    finally:
+        await env.close(pg)
+
+
+@test("language-switch")
+async def t_lang(env):
+    """언어를 바꿔도 걸러 낸 경기장·블록 묶음·버튼이 다시 나타나지 않는지."""
+    pg = await env.page()
+    try:
+        out = []
+        for lang in ("en", "ja", "ko"):
+            await pg.select_option("#langSel", lang)
+            await pg.wait_for_timeout(1500)
+            g = await pg.evaluate("""([B, P]) => { const vis = %s; const tb = window.__wb.ws().getToolbox();
+              const cats = tb.getToolboxItems().filter(i => i.getName && i.isVisible());
+              return { mats: window.__rfSim.mats(), buttons: B.filter(id => vis(document.getElementById(id))), n: cats.length,
+                blocks: cats.flatMap(i => (Array.isArray(i.getContents()) ? i.getContents() : []).map(x => x.type).filter(t => t && P.some(p => t.startsWith(p)))),
+                h1: document.querySelector('header h1').firstChild.textContent, sim: document.body.classList.contains('sim') } }""" % VIS, [NO_BUTTONS, list(NO_BLOCK_PREFIX)])
+            check(g["mats"] == MATS, f"{lang}: 경기장 목록 {len(g['mats'])}개")
+            check(not g["buttons"] and not g["blocks"], f"{lang}: 다시 나타남 {g['buttons']} {g['blocks'][:3]}")
+            check(g["n"] >= 9 and g["sim"], f"{lang}: 블록 묶음 {g['n']}개 / sim {g['sim']}")
+            check(g["h1"].startswith("Robofest"), f"{lang}: 제목 {g['h1']}")
+            out.append(g["h1"])
+        check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
+        return " / ".join(out)
+    finally:
+        await env.close(pg)
+
+
+@test("narrow-screen")
+async def t_narrow(env):
+    """휴대폰 폭(400px)에서도 블록 창과 시뮬레이터가 모두 보이는지."""
+    pg = await env.page(width=400)
+    try:
+        g = await pg.evaluate("""(() => { const r = s => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
+          return { blocks: r('#blocklyDiv'), sim: r('#simCanvas'), run: r('#simRun'), w: document.documentElement.scrollWidth } })()""")
+        check(g["blocks"] and g["blocks"][0] > 200 and g["blocks"][1] > 150, f"블록 창이 안 보임: {g['blocks']}")
+        check(g["sim"] and g["sim"][0] > 200 and g["sim"][1] > 150, f"시뮬레이터가 안 보임: {g['sim']}")
+        check(g["run"] and g["run"][0] > 0, "▶ 실행 버튼이 안 보임")
+        check(g["w"] <= 420, f"가로로 넘침: {g['w']}px")
+    finally:
+        await env.close(pg)
+
+
+@test("storage-separate")
+async def t_storage(env):
+    """같은 github.io 주소의 캐드 자동 저장(mscad.*)을 읽지도 덮어쓰지도 않는지."""
+    cad_model = json.dumps({"name": "CAD 작업", "parts": [], "sim": {"mat": "othello"}})
+    pg = await env.page(storage={"mscad.model": cad_model, "mscad.lang": "en"})
+    try:
+        g = await pg.evaluate("""({raw: Storage.prototype.getItem.call ? Object.fromEntries(Object.keys(localStorage).map(k => [k, 1])) : {}, name: window.__cad.model.name,
+          mat: document.querySelector('#simMat').value, lang: window.__wb.lang()})""")
+        raw = await pg.evaluate("(() => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); o[k] = window.Storage.prototype.valueOf ? null : null; } return Object.keys(o); })()")
+        cad_now = await pg.evaluate("""(() => { const f = document.createElement('iframe'); document.body.appendChild(f); const v = f.contentWindow.localStorage.getItem('mscad.model'); f.remove(); return v; })()""")
+        check(cad_now == cad_model, "캐드의 자동 저장을 덮어씀")
+        check(g["name"] != "CAD 작업" and g["mat"] == "rf27_jr", f"캐드의 저장을 읽어 옴: {g['name']} / {g['mat']}")
+        check(g["lang"] == "ko", f"캐드의 언어 설정을 읽어 옴: {g['lang']}")
+        check("mscad.model" in raw and any(k.startswith("rfsim:") for k in raw), f"저장 이름: {raw}")
+    finally:
+        await env.close(pg)
+
+
+# ───────────────────────── 동작 ─────────────────────────
+RUN_JS = """async ([maxSec]) => {
+  const D = window.__umcDebug, U = window.__umc;
+  document.querySelector('#simSpeed').value = '4'; document.querySelector('#simSpeed').dispatchEvent(new Event('change', { bubbles: true }));
+  document.querySelector('#simRun').click();
+  const t0 = Date.now(); let seen = false;
+  while (Date.now() - t0 < maxSec * 1000) {
+    await new Promise(r => setTimeout(r, 500));
+    const run = window.__cad.ext.simRunning; if (run) seen = true;
+    if (seen && !run) break;
+  }
+  await new Promise(r => setTimeout(r, 800));
+  const R = D.run(); return { total: R ? R.total : null, el: R ? Math.round(R.el) : null, seen, max: U.mat().max };
+}"""
+
+
+@test("robopetcare-solution")
+async def t_rf(env):
+    """RF Robot 풀이(단계별 설명의 전체 블록)를 넣고 실행 → 캐드와 같은 100점 (주니어 · 시니어)."""
+    notes = []
+    for mat in ("rf27_jr", "rf27_sr"):
+        pg = await env.page()
+        try:
+            await pg.select_option("#simMat", mat)
+            await pg.wait_for_timeout(1200)
+            await pg.evaluate("window.__umcGuide('on')")
+            await pg.wait_for_timeout(800)
+            keys = await pg.evaluate("(window.__rfGuide.cur ? window.__rfGuide.cur.st.map(s => s.key) : [])")
+            check(len(keys) >= 8, f"{mat}: RF Robot 풀이 단계가 없음 {keys}")
+            ports = await pg.evaluate("window.__rfGuide.ports()")
+            check(ports["arm"] and ports["dump"], f"{mat}: RF Robot (5) 의 팔·받침판 모터를 못 찾음 {ports}")
+            await pg.evaluate("k => window.__rfGuide.load(k)", keys[-1])
+            await pg.evaluate("window.__umcGuide('off')")
+            await pg.wait_for_timeout(500)
+            n = await pg.evaluate("window.__wb.ws().getAllBlocks(false).length")
+            check(n > 40, f"{mat}: 풀이 블록이 들어가지 않음 ({n}개)")
+            r = await pg.evaluate(RUN_JS, [150])
+            check(r["seen"], f"{mat}: 프로그램이 실행되지 않음")
+            check(r["total"] == 100, f"{mat}: {r['total']}/{r['max']}점 (캐드는 100점) · {r['el']}초")
+            check(not pg.errors, f"{mat}: 페이지 오류 {pg.errors[:3]}")
+            notes.append(f"{mat[-2:]} {r['total']}점 {r['el']}초")
+        finally:
+            await env.close(pg)
+    return " · ".join(notes)
+
+
+@test("umc-example-run")
+async def t_umc(env):
+    """UMC 예제 도면(프로그램 포함)을 열어 실행 → 점수판이 나오고 점수를 얻는지."""
+    pg = await env.page()
+    try:
+        f = ROOT / "classes" / "UMC 예제" / "3 컵 밀기 (주니어).ldr"
+        await pg.set_input_files("#fileIn", str(f))
+        await pg.wait_for_timeout(4000)  # 열면 robofest.js 가 시뮬레이터 로봇·경기장을 다시 맞춤
+        g = await pg.evaluate("({sim: document.body.classList.contains('sim'), mat: document.querySelector('#simMat').value, name: window.__cad.model.name})")
+        check(g["sim"] and g["mat"] == "umc3_jr", f"예제를 열었는데 경기장이 따라오지 않음: {g}")
+        n = await pg.evaluate("window.__wb.ws().getAllBlocks(false).length")
+        check(n > 3, f"예제의 프로그램이 열리지 않음 (블록 {n}개)")
+        r = await pg.evaluate(RUN_JS, [120])
+        check(r["seen"] and r["total"] is not None, f"실행·채점이 안 됨: {r}")
+        check(r["total"] > 0, f"예제가 0점: {r}")
+        check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
+        return f"컵 밀기(주니어) {r['total']}/{r['max']}점"
+    finally:
+        await env.close(pg)
+
+
+@test("code-save-open")
+async def t_save(env):
+    """💾 코드 저장 → 📂 열기, Pybricks 파이썬 만들기, 그리고 뺀 블록(VLA)이 든 캐드 저장 파일을 열어도 죽지 않는지."""
+    pg = await env.page()
+    try:
+        await pg.evaluate("""(() => { const ws = window.__wb.ws(); ws.clear();
+          const s = ws.newBlock('rm_start'); s.initSvg(); s.render(); const b = ws.newBlock('rm_drive_straight'); b.initSvg(); b.render();
+          s.nextConnection.connect(b.previousConnection); })()""")
+        async with pg.expect_download(timeout=20000) as d:
+            await pg.evaluate("window.__simCode.saveJson()")
+        path = Path(await (await d.value).path())
+        j = json.loads(path.read_text(encoding="utf-8"))
+        check(j.get("format") == "robomakers-blocks" and "rm_drive_straight" in json.dumps(j), "저장 형식 이상")
+        py = await pg.evaluate("(window.__wb.wbGenPython() || {}).code || ''")
+        check("straight" in py or "DriveBase" in py, f"파이썬 코드가 만들어지지 않음: {py[:120]}")
+        # 다시 열기
+        await pg.evaluate("window.__wb.ws().clear()")
+        OPEN = """async t => { try { await window.__simCode.openFile(new File([t], 'prog.json', { type: 'application/json' })); } catch (e) { return 'err:' + e.message; } return 'ok'; }"""
+        opened = await pg.evaluate(OPEN, path.read_text(encoding="utf-8"))
+        await pg.wait_for_timeout(500)
+        check(opened == "ok", f"코드 열기: {opened}")
+        n = await pg.evaluate("window.__wb.ws().getAllBlocks(false).map(b => b.type)")
+        check("rm_drive_straight" in n, f"열었는데 블록이 없음: {n}")
+        # 뺀 블록이 든 파일
+        bad = json.loads(path.read_text(encoding="utf-8"))
+        txt = json.dumps(bad).replace("rm_drive_straight", "rm_vla_drive")
+        await pg.evaluate("(() => { window.__simCode.openFile(new File([%s], 'cad.json')); })()" % json.dumps(txt))  # 화면의 📂 코드 열기와 같은 길 (기다리지 않음)
+        await pg.wait_for_timeout(1500)
+        g = await pg.evaluate("({msg: window.__rfSim.lastMsg || '', types: window.__wb.ws().getAllBlocks(false).map(b => b.type)})")
+        check("rm_vla_drive" in g["msg"], f"없는 블록이라는 안내가 없음: {g['msg']}")
+        check("rm_drive_straight" in g["types"], f"열기 전 블록으로 되돌아오지 않음: {g['types']}")
+        st = await pg.evaluate("document.querySelector('#status').textContent")
+        check("rm_vla_drive" in st, f"화면 안내가 없음: {st}")
+        res = "안내 + 되돌림"
+        alive = await pg.evaluate("(() => { const ws = window.__wb.ws(); const b = ws.newBlock('rm_wait'); b.initSvg(); b.render(); return ws.getAllBlocks(false).length; })()")
+        check(alive >= 1, "뺀 블록이 든 파일을 연 뒤 블록 창이 죽음")
+        check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
+        return f"뺀 블록 파일 → {res}"
+    finally:
+        await env.close(pg)
+
+
+@test("vcc-page")
+async def t_vcc(env):
+    """vcc.html 이 오류 없이 열리는지 (채점 규칙 자체는 캐드 저장소의 테스트가 확인)."""
+    ctx = await env.browser.new_context(viewport={"width": 1500, "height": 950}, locale="ko-KR")
+    pg = await ctx.new_page()
+    errs, bad = [], []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.on("response", lambda r: bad.append(f"{r.status} {r.url}") if r.status >= 400 and "localhost" in r.url else None)
+    try:
+        await pg.goto(env.base + "/vcc.html")
+        await pg.wait_for_timeout(2500)
+        t = await pg.evaluate("document.body.innerText.length")
+        check(t > 300 and "Vcc" in await pg.title() or t > 300, "Vcc 화면이 비어 있음")
+        check(not errs and not bad, f"오류: {errs[:2]} {bad[:2]}")
+    finally:
+        await ctx.close()
+
+
+async def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-k", help="이름에 이 글자가 들어간 테스트만")
+    a = ap.parse_args()
+    from playwright.async_api import async_playwright
+    OUT.mkdir(parents=True, exist_ok=True)
+    port = free_port()
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), partial(Quiet, directory=str(ROOT)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    sel = [(n, f) for n, f in TESTS if not a.k or a.k in n]
+    results = []
+    t_all = time.time()
+    async with async_playwright() as pw:
+        env = Env(pw, f"http://localhost:{port}")
+        await env.launch()
+        for name, fn in sel:
+            t0 = time.time()
+            print(f"▶ {name} …", flush=True)
+            try:
+                note = await asyncio.wait_for(fn(env), timeout=900)
+                results.append((name, "통과", time.time() - t0, note or ""))
+            except Fail as e:
+                results.append((name, "실패", time.time() - t0, str(e)))
+            except Exception as e:
+                results.append((name, "오류", time.time() - t0, f"{type(e).__name__}: {e}"))
+                traceback.print_exc()
+            print(f"  {results[-1][1]} ({results[-1][2]:.0f}s) {results[-1][3]}", flush=True)
+        await env.browser.close()
+    srv.shutdown()
+    bad = [r for r in results if r[1] != "통과"]
+    print("\n" + "=" * 70)
+    for n, s, dt, note in results:
+        print(f"{'✅' if s == '통과' else '❌'} {n:24s} {s} {dt:5.0f}s  {note}")
+    print("=" * 70)
+    print(f"{len(results) - len(bad)}/{len(results)} 통과 · {time.time() - t_all:.0f}s")
+    (OUT / "result.json").write_text(json.dumps([dict(name=n, status=s, sec=round(dt, 1), note=note) for n, s, dt, note in results], ensure_ascii=False, indent=1), encoding="utf-8")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

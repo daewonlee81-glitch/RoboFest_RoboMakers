@@ -1,0 +1,4 @@
+tests/_out/
+__pycache__/
+.sync-*
+.superpowers/
