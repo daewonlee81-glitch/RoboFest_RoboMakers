@@ -438,31 +438,44 @@ RUN_JS = """async ([maxSec]) => {
 
 @test("robopetcare-solution")
 async def t_rf(env):
-    """RF Robot 풀이(단계별 설명의 전체 블록)를 넣고 실행 → 캐드와 같은 100점 (주니어 · 시니어)."""
+    """RF Robot 풀이(단계별 설명의 전체 블록)를 넣고 실행 → 캐드와 같은 100점 (주니어 · 시니어).
+
+    배치는 열 때마다 무작위이고 시뮬레이터는 실제 시간에 맞춰 돌기 때문에, 느린 컴퓨터(자동 테스트 서버)에서 4배속으로 돌리면
+    드물게 점수가 달라집니다(2026-11-29 GitHub Actions 에서 주니어 79점 한 번, 같은 코드로 앞뒤 실행은 100점).
+    그래서 100점이 아니면 배치와 점수판을 남기고 2배속으로 한 번 더 해 봅니다. 두 번 다 아니면 실패."""
     notes = []
     for mat in ("rf27_jr", "rf27_sr"):
-        pg = await env.page()
-        try:
-            await pg.select_option("#simMat", mat)
-            await pg.wait_for_timeout(1200)
-            await pg.evaluate("window.__umcGuide('on')")
-            await pg.wait_for_timeout(800)
-            keys = await pg.evaluate("(window.__rfGuide.cur ? window.__rfGuide.cur.st.map(s => s.key) : [])")
-            check(len(keys) >= 8, f"{mat}: RF Robot 풀이 단계가 없음 {keys}")
-            ports = await pg.evaluate("window.__rfGuide.ports()")
-            check(ports["arm"] and ports["dump"], f"{mat}: RF Robot (5) 의 팔·받침판 모터를 못 찾음 {ports}")
-            await pg.evaluate("k => window.__rfGuide.load(k)", keys[-1])
-            await pg.evaluate("window.__umcGuide('off')")
-            await pg.wait_for_timeout(500)
-            n = await pg.evaluate("window.__wb.ws().getAllBlocks(false).length")
-            check(n > 40, f"{mat}: 풀이 블록이 들어가지 않음 ({n}개)")
-            r = await pg.evaluate(RUN_JS, [150])
-            check(r["seen"], f"{mat}: 프로그램이 실행되지 않음")
-            check(r["total"] == 100, f"{mat}: {r['total']}/{r['max']}점 (캐드는 100점) · {r['el']}초")
-            check(not pg.errors, f"{mat}: 페이지 오류 {pg.errors[:3]}")
-            notes.append(f"{mat[-2:]} {r['total']}점 {r['el']}초")
-        finally:
-            await env.close(pg)
+        tries = []
+        for speed in ("4", "2"):
+            pg = await env.page()
+            try:
+                await pg.select_option("#simMat", mat)
+                await pg.wait_for_timeout(1200)
+                await pg.evaluate("window.__umcGuide('on')")
+                await pg.wait_for_timeout(800)
+                keys = await pg.evaluate("(window.__rfGuide.cur ? window.__rfGuide.cur.st.map(s => s.key) : [])")
+                check(len(keys) >= 8, f"{mat}: RF Robot 풀이 단계가 없음 {keys}")
+                ports = await pg.evaluate("window.__rfGuide.ports()")
+                check(ports["arm"] and ports["dump"], f"{mat}: RF Robot (5) 의 팔·받침판 모터를 못 찾음 {ports}")
+                await pg.evaluate("k => window.__rfGuide.load(k)", keys[-1])
+                lay = await pg.evaluate("JSON.stringify(window.__rfGuide.cur.l)")
+                await pg.evaluate("window.__umcGuide('off')")
+                await pg.wait_for_timeout(500)
+                n = await pg.evaluate("window.__wb.ws().getAllBlocks(false).length")
+                check(n > 40, f"{mat}: 풀이 블록이 들어가지 않음 ({n}개)")
+                r = await pg.evaluate(RUN_JS.replace(".value = '4'", f".value = '{speed}'"), [150 if speed == "4" else 300])
+                check(r["seen"], f"{mat}: 프로그램이 실행되지 않음")
+                check(not pg.errors, f"{mat}: 페이지 오류 {pg.errors[:3]}")
+                box = await pg.evaluate("document.querySelector('#simScoreBox').innerText")
+                tries.append((speed, r["total"], r["el"], lay, " | ".join(box.split("\n")[3:])[:400]))
+                if r["total"] == 100:
+                    break
+                print(f"  ! {mat} ×{speed}: {r['total']}/100 · {r['el']}초 · 배치 {lay}\n    {tries[-1][4]}", flush=True)
+            finally:
+                await env.close(pg)
+        sp, total, el, lay, box = tries[-1]
+        check(total == 100, f"{mat}: " + " → ".join(f"×{t[0]} {t[1]}점 {t[2]}초 배치 {t[3]}" for t in tries) + f" (캐드는 100점) · {box}")
+        notes.append(f"{mat[-2:]} {total}점 {el}초" + (f" (×4 에서는 {tries[0][1]}점 → ×2 로 다시)" if len(tries) > 1 else ""))
     return " · ".join(notes)
 
 
