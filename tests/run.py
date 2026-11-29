@@ -95,6 +95,22 @@ class Env:
 
 
 VIS = "e => !!(e && (e.offsetWidth || e.offsetHeight))"
+# 시뮬레이터 로봇이 정말 그 로봇인지: 부품 그림이 모두 만들어졌고(objs = parts), CAD 모형에서 만든 로봇이며, 바퀴·센서 포트가 맞는지
+SIMROBOT = """(() => { const q = window.__umc.robot(), M = window.__cad.model; return { name: M.name, parts: (M.parts || []).length, objs: window.__cad.objs.size, cad: !!q.fromCad,
+  wheels: [q.left, q.right], sensors: (q.sensors || []).map(x => x.kind + x.port).sort(), mat: window.__umc.mat().key, n: window.__wb.ws().getAllBlocks(false).length }; })()"""
+ROBOTS = {"game": ("RF Robot", 146, ["A", "E"], ["colorD", "colorF"], "rf27_jr"),
+          "bs": ("BS Robot", 83, ["A", "E"], ["colorB", "colorC", "distanceD"], "bs27_tt"),
+          "umc": ("UMC Robot", 83, ["A", "E"], ["colorB", "colorC", "distanceD"], "umc2_jr")}
+
+
+async def check_robot(pg, ev, where):
+    g = await pg.evaluate(SIMROBOT)
+    name, parts, wheels, sensors, mat = ROBOTS[ev]
+    check(g["name"] == name and g["parts"] == parts, f"{where}: 로봇 모형이 {name} 이 아님 — {g['name']} 부품 {g['parts']}")
+    check(g["objs"] == parts, f"{where}: 부품 그림이 덜 만들어짐 — {g['objs']}/{parts}")
+    check(g["cad"] and g["wheels"] == wheels and g["sensors"] == sensors, f"{where}: 시뮬레이터 로봇이 {name} 이 아님(기본 로봇?) — 바퀴 {g['wheels']} 센서 {g['sensors']}")
+    check(g["mat"] == mat, f"{where}: 경기장 {g['mat']}")
+    return g
 
 
 # ───────────────────────── 파일 ─────────────────────────
@@ -122,6 +138,10 @@ async def t_files(env):
     for d in ("vendor/mediapipe", "vendor/apriltag", "vla-helper", "tools/real2sim"):
         check(not (ROOT / d).exists(), f"빼야 할 폴더가 있음: {d}")
     check(html.index("robofest-pre.js") < html.index('src="app.js'), "robofest-pre.js 는 app.js 보다 먼저")
+    import re
+    m = re.search(r"const PW_H = '([0-9a-z]+)'", (ROOT / "classes.js").read_text(encoding="utf-8"))
+    check(m, "classes.js 에서 수업 도면 잠금 표시(PW_H)를 못 찾음 — robofest-pre.js 의 '비밀번호 없이 열기'가 안 먹을 수 있음")
+    check(f"put('{m.group(1)}')" in (ROOT / "robofest-pre.js").read_text(encoding="utf-8"), "robofest-pre.js 에 적어 둔 잠금 표시가 classes.js 와 다름 (동작은 하지만 한 박자 늦음 — 값을 맞추세요)")
     check(html.rindex("<script") == html.index('<script src="robofest.js"'), "robofest.js 는 맨 끝")
 
 
@@ -310,6 +330,7 @@ async def t_load(env):
         check(g["keys"] and all(k.startswith("rfsim:") for k in g["keys"]), f"자동 저장 이름이 캐드와 섞임: {g['keys']}")
         check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
         check(not pg.bad, f"못 받은 파일: {pg.bad[:3]}")
+        await check_robot(pg, "game", "주소로 게임 입장")
         return f"부품 {g['parts']}개"
     finally:
         await env.close(pg)
@@ -490,6 +511,7 @@ async def t_umc(env):
         check(g["sensors"] == ["colorB", "colorC", "distanceD"] and g["lr"] == ["A", "E"], f"UMC 로봇 포트: {g['sensors']} {g['lr']}")
         check(g["n"] > 30, f"사다리 세기 프로그램이 열리지 않음 (블록 {g['n']}개)")
         check(g["mats"] == EV_MATS["umc"], f"UMC 경기장 목록: {g['mats']}")
+        await check_robot(pg, "umc", "주소로 UMC 입장")
         r = await pg.evaluate(RUN_JS, [120])
         check(r["seen"] and r["total"] == 50, f"사다리 세기(주니어) 만점이 아님: {r}")
         note = f"사다리 세기(주니어) {r['total']}/{r['max']}점"
@@ -576,6 +598,12 @@ async def t_bs(env):
         check(g["sensors"] == ["color", "color", "distance"] and all(g["drive"]), f"BS Robot 센서·바퀴: {g['sensors']} {g['drive']}")
         check({"rm_ultra_distance", "rm_color_value", "rm_forever", "rm_wait"} <= set(g["types"]), f"예제 프로그램이 없음: {g['types']}")
         check("UltrasonicSensor" in g["py"] and "ColorSensor" in g["py"], "예제의 Pybricks 코드가 만들어지지 않음")
+        await check_robot(pg, "bs", "주소로 보틀스모 입장")
+        # 시뮬레이터를 다시 열어도(로봇을 다시 만들 때 일어남) 예제 블록이 기본 블록으로 돌아가지 않음 = 모델에 든 프로그램도 예제와 같음
+        n0 = len(await pg.evaluate("window.__wb.ws().getAllBlocks(false).map(b => b.type)"))
+        await pg.evaluate("window.__wb.enterSim()"); await pg.wait_for_timeout(1500)
+        g2 = await pg.evaluate("({n: window.__wb.ws().getAllBlocks(false).length, has: window.__wb.ws().getAllBlocks(false).some(b => b.type === 'rm_ultra_distance'), plen: JSON.stringify(window.__cad.model.program || null).length})")
+        check(g2["n"] == n0 and g2["has"] and g2["plen"] > 2000, f"시뮬레이터를 다시 여니 예제 블록이 사라짐: {n0} → {g2}")
         # 0-1. 예제 프로그램을 그대로 실행 (정해 둔 배치): 3초 뒤 출발, 떨어지지 않고 병을 3개 이상 떨어뜨림 (돌 때 각도가 무작위라 개수는 달라질 수 있음)
         await pg.evaluate("""async () => { window.__bs.set({rob: {x: 337, z: -94, d: 5}, b: [[-630, 208], [-633, -236], [-329, -58], [-6, 54], [752, -86]]}); await new Promise(r => setTimeout(r, 1500));
           document.querySelector('#simSpeed').value = '4'; document.querySelector('#simSpeed').dispatchEvent(new Event('change', { bubbles: true })); }""")
@@ -662,6 +690,7 @@ async def t_landing(env):
         await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'bs'", timeout=120000)
         g = await pg.evaluate("({hid: document.querySelector('#rfLanding').hidden, url: location.search, mats: window.__rfSim.mats(), name: window.__cad.model.name, mat: window.__umc.mat().key, sub: document.querySelector('header h1 small').textContent})")
         check(g["hid"] and g["url"] == "?event=bs" and g["mats"] == EV_MATS["bs"] and g["name"] == "BS Robot" and g["mat"] == "bs27_tt" and g["sub"] == "보틀스모", f"보틀스모 입장: {g}")
+        await check_robot(pg, "bs", "첫 화면 → 보틀스모")
         # ← 종목 선택 → Robofest 게임: 손대지 않은 기본 로봇은 그 종목의 기본 로봇으로 바뀜
         await pg.click("#rfHome")
         g = await pg.evaluate(L)
@@ -670,6 +699,14 @@ async def t_landing(env):
         await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'game'", timeout=120000)
         g = await pg.evaluate("({url: location.search, mats: window.__rfSim.mats(), name: window.__cad.model.name, mat: window.__umc.mat().key})")
         check(g["url"] == "?event=game" and g["mats"] == EV_MATS["game"] and g["name"] == "RF Robot" and g["mat"] == "rf27_jr", f"게임 입장: {g}")
+        await check_robot(pg, "game", "보틀스모 → 게임")
+        # 종목을 오가도 매번 그 종목의 로봇이 시뮬레이터 로봇이 됨 (손대지 않았을 때)
+        for ev in ("umc", "game", "bs", "game"):
+            await pg.evaluate("document.querySelector('#rfHome').click()"); await pg.wait_for_timeout(400)
+            await pg.evaluate(f"document.querySelector('#rfLanding .rfl-card[data-ev={ev}]').click()")
+            await pg.wait_for_function(f"window.__rfSim.ready && window.__rfSim.event === '{ev}'", timeout=120000)
+            await pg.wait_for_timeout(800)
+            await check_robot(pg, ev, f"종목 바꾸기 → {ev}")
         # 블록을 고친 뒤(= 내 작업) UMC 로 가면 로봇·블록은 그대로, 경기장만 UMC
         await pg.evaluate("(() => { const ws = window.__wb.ws(); const b = ws.newBlock('rm_beep'); b.initSvg(); b.render(); const s = ws.getTopBlocks(true)[0]; let last = s; while (last.getNextBlock()) last = last.getNextBlock(); last.nextConnection.connect(b.previousConnection); })()")
         await pg.wait_for_timeout(600)
@@ -715,6 +752,19 @@ async def t_landing(env):
         check(not pg.errors, f"페이지 오류: {pg.errors[:3]}")
     finally:
         await env.close(pg)
+    # 새 브라우저의 첫 화면에서 바로 게임 입장 (가장 흔한 길) + 수업 도면은 비밀번호 없이 열림
+    pg = await env.page(event=None)
+    try:
+        await pg.evaluate("document.querySelector('#rfLanding .rfl-card[data-ev=game]').click()")
+        await pg.wait_for_function("window.__rfSim.ready && window.__rfSim.event === 'game'", timeout=120000)
+        await pg.wait_for_timeout(800)
+        await check_robot(pg, "game", "첫 화면 → 게임")
+        await pg.evaluate("document.querySelector('#btnClass').click()"); await pg.wait_for_timeout(800)
+        g = await pg.evaluate("""({dlg: !document.querySelector('#clsDlg').hidden, lock: getComputedStyle(document.querySelector('#clsLock')).display, list: getComputedStyle(document.querySelector('#clsList')).display,
+          pw: !!(document.querySelector('#clsPw') && document.querySelector('#clsPw').offsetWidth), ok: sessionStorage.getItem('mscad.clsOk')})""")
+        check(g["dlg"] and g["lock"] == "none" and not g["pw"] and g["list"] != "none", f"수업 도면에 비밀번호 칸이 나옴: {g}")
+    finally:
+        await env.close(pg)
     # 휴대폰 폭
     pg = await env.page(width=400, event=None)
     try:
@@ -723,7 +773,7 @@ async def t_landing(env):
         check(g["w"] <= 400 and g["cols"] == 2 and g["ok"], f"좁은 화면 첫 화면: {g}")
     finally:
         await env.close(pg)
-    return "4개 종목 · 입장 · 돌아가기 · 내 로봇 유지 · 5개 언어 · 안내 문구"
+    return "4개 종목 · 입장 · 종목 오가기(로봇 확인) · 내 로봇 유지 · 5개 언어 · 안내 문구 · 수업 도면 비밀번호 없음"
 
 
 @test("import-my-robot")

@@ -205,7 +205,10 @@
   //   로봇이 없거나, 지금 로봇이 "다른 종목에 들어갈 때 자동으로 열린 뒤 손대지 않은 것"이면 이 종목의 기본 로봇(프로그램 포함)을 엽니다.
   //   내 로봇을 열었거나 블록을 고쳤으면 그대로 둡니다 (기본 로봇은 📥 수업 도면에서 열 수 있음).
   const AUTO_KEY = 'rfsim.auto';
-  const progSig = () => { try { window.__wb.save(); } catch (e) { } try { const M = window.__cad.model; return M.name + '|' + (M.parts || []).length + '|' + JSON.stringify(M.program || null).length; } catch (e) { return ''; } };
+  // 자동으로 연 로봇을 "손대지 않았는지" 알아보는 표시: 모델 이름 · 부품 수 · 블록 내용(종류와 값 — 자리·번호는 빼고)
+  const progSig = () => { try { const M = window.__cad.model, ws = window.__wb.ws(); let h = 2166136261;
+      for (const b of ws.getAllBlocks(true)) { let t = b.type; for (const inp of b.inputList) for (const f of inp.fieldRow) if (f.name) t += '=' + f.getValue(); for (const c of t) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } }
+      return M.name + '|' + (M.parts || []).length + '|' + ws.getAllBlocks(false).length + '|' + (h >>> 0).toString(36); } catch (e) { return ''; } };
   const getAuto = () => { try { return JSON.parse(localStorage.getItem(AUTO_KEY) || 'null'); } catch (e) { return null; } };
   const setAuto = v => { try { localStorage.setItem(AUTO_KEY, JSON.stringify(v)); } catch (e) { } };
   async function robot(ev) {
@@ -221,6 +224,7 @@
     try {
       const r = await fetch(file.split('/').map(encodeURIComponent).join('/'), { cache: 'no-cache' }); if (!r.ok) return false;
       const before = M, text = await r.text();
+      expectParts = countParts(text);
       let prog = null;                                        // 도면에 든 블록 프로그램 (0 !MSCAD program <base64 JSON>)
       try { const m = /^0 !MSCAD program (\S+)/m.exec(text); if (m) prog = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1]), c => c.charCodeAt(0)))); } catch (e) { }
       const dt = new DataTransfer(); dt.items.add(new File([text], file.split('/').pop(), { type: 'text/plain' }));
@@ -237,7 +241,32 @@
   // ── 로봇 파일을 열면 시뮬레이터 로봇을 다시 만듦 ──
   //   캐드에서는 CAD ↔ 시뮬레이터를 오갈 때 로봇이 다시 만들어지지만, 여기에는 조립 화면이 없어서
   //   모델이 바뀐 것을 보고(열기 · 수업 도면 · ↶) 부품 그림이 다 만들어지면 시뮬레이터를 다시 엽니다.
-  let seenModel = null, seenParts = -1, busy = false, autoLoading = false;
+  let seenModel = null, seenParts = -1, busy = false, autoLoading = false, builtObjs = -1;
+  const sleep = ms => new Promise(f => setTimeout(f, ms));
+  // 부품 그림(3D)이 다 만들어질 때까지 기다림. 시뮬레이터 로봇은 이 그림들로 만들어지므로, 덜 만들어졌을 때 시뮬레이터를 열면
+  // 바퀴·센서를 못 찾아 "기본 로봇"이 되어 버립니다(첫 화면에서 종목을 눌러 들어올 때 그랬음). 그림 수 = 부품 수가 될 때까지,
+  // 또는 3초 동안 더 늘지 않을 때까지(라이브러리에 없는 부품이 있는 경우) 기다립니다. 이전 로봇의 그림이 남아 수가 더 많은 동안도 기다립니다.
+  //   파일을 여는 동안에는 부품 수 자체가 0 → N 으로 늘어나므로(그때 '그림 수 = 부품 수'가 잠깐 맞아 보임), 부품 수가 0.6초 동안
+  //   그대로이고, 파일에서 세어 둔 부품 수(expect)를 알면 그 수가 될 때까지 기다립니다.
+  let expectParts = null;                                            // 방금 연 파일의 부품 줄 수 (모르면 null)
+  const countParts = text => (/^0 FILE /m.test(text) ? null : (text.match(new RegExp(PART_LINE.source, 'gm')) || []).length);   // 하위 모델이 든 .mpd 는 세지 않음
+  async function meshesReady(cad) {
+    const expect = expectParts; expectParts = null;
+    const t0 = Date.now(); let lastW = -1, lastH = -1, tW = t0, tAny = t0;       // tW = 부품 수가 마지막으로 바뀐 때, tAny = 무엇이든 마지막으로 바뀐 때
+    for (;;) {
+      const now = Date.now(), want = (cad.model.parts || []).length, have = cad.objs ? cad.objs.size : want;
+      if (want !== lastW) tW = now;
+      if (want !== lastW || have !== lastH) tAny = now;
+      lastW = want; lastH = have;
+      const known = expect == null || want === expect || now - t0 > 15000;        // 15초가 지나면 세어 둔 수와 달라도 넘어감
+      if (known && have === want && now - tW >= 500) return true;
+      if (known && now - tAny >= 8000) return false;                            // 8초 동안 그대로 (라이브러리에 없는 부품 등)
+      if (now - t0 > 90000) return false;
+      await sleep(40);
+    }
+  }
+
+
   // 안내: 앱이 "N개 부품 불러옴" 같은 글을 조금 뒤에 다시 쓰므로 두 번 씀
   const say = msg => { window.__rfSim.lastMsg = msg; for (const ms of [60, 1800]) setTimeout(() => { try { if (window.__rfSim.lastMsg === msg) window.__cad.ext.status(msg); } catch (e) { } }, ms); };
 
@@ -249,8 +278,13 @@
   //   블록: 파일에 프로그램(0 !MSCAD program)이 있으면 그것을, 없으면 지금 블록을 그대로 씁니다. 앱에만 맡기면 때에 따라
   //   기본 예제 블록으로 바뀌므로, 여기서 읽어 두었다가 로봇이 다 열린 뒤(watch) 블록 창에 직접 넣습니다.
   let pending = null;                                             // { prog: 파일의 프로그램 | null, keep: 열기 전 블록 | null }
-  const putBlocks = st => { const B = window.Blockly, ws = window.__wb.ws(); B.Events.disable(); try { ws.clear(); B.serialization.workspaces.load(st, ws); } finally { B.Events.enable(); }
-    try { ws.clearUndo(); if (ws.zoomToFit) { ws.zoomToFit(); if (ws.scale > 1) { ws.setScale(1); ws.scrollCenter(); } } } catch (e) { } try { window.__wb.save(); } catch (e) { } };
+  // 블록 창에 프로그램을 넣고, 모델에 든 프로그램(model.program)도 같은 것으로 맞춤.
+  //   맞추지 않으면 모델에는 예전(기본 예제) 프로그램이 남아, 나중에 시뮬레이터를 다시 열 때(로봇을 다시 만들 때) 블록이 그것으로 돌아가 버림.
+  const putBlocks = st => { const B = window.Blockly, S = B.serialization.workspaces, ws = window.__wb.ws();
+    B.Events.disable(); try { ws.clear(); S.load(st, ws); } finally { B.Events.enable(); }
+    try { ws.clearUndo(); if (ws.zoomToFit) { ws.zoomToFit(); if (ws.scale > 1) { ws.setScale(1); ws.scrollCenter(); } } } catch (e) { }
+    try { if (ws.getAllBlocks(false).length) window.__cad.model.program = S.save(ws); } catch (e) { }
+    try { window.__wb.save(); } catch (e) { } };
   const progOf = text => { try { const m = /^0 !MSCAD program (\S+)/m.exec(text); return m ? JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1]), c => c.charCodeAt(0)))) : null; } catch (e) { return null; } };
   async function looksLikeRobot(files) {
     const fs = [...(files || [])]; if (!fs.length) return false;
@@ -258,7 +292,7 @@
     for (const f of fs) {
       if (/\.zip$/i.test(f.name)) { ok = zip = true; continue; }
       if (f.size > 64 * 1024 * 1024) continue;
-      try { const t = await f.text(), pr = progOf(t); if (PART_LINE.test(t) || pr) { ok = true; prog = prog || pr; } } catch (e) { }   // 부품이 있거나, 프로그램만 든 파일(예제 도면)
+      try { const t = await f.text(), pr = progOf(t); if (PART_LINE.test(t) || pr) { ok = true; prog = prog || pr; expectParts = fs.length === 1 ? countParts(t) : null; } } catch (e) { }   // 부품이 있거나, 프로그램만 든 파일(예제 도면)
     }
     if (ok && !zip) { let keep = null; try { const ws = window.__wb.ws(); if (ws.getAllBlocks(false).length) keep = window.Blockly.serialization.workspaces.save(ws); } catch (e) { } pending = { prog, keep }; }
     else pending = null;
@@ -295,9 +329,10 @@
     try {
       const mine = !autoLoading && seenModel !== null && (n > 0 || !!(pending && pending.prog));      // 사용자가 직접 연 파일 (열기 · 끌어다 놓기 · 수업 도면)
       autoLoading = false;
-      for (let i = 0; i < 150 && cad.objs && cad.objs.size < (cad.model.parts || []).length; i++) await new Promise(f => setTimeout(f, 40));
+      await meshesReady(cad);
       seenModel = cad.model; seenParts = (cad.model.parts || []).length;
       try { window.__wb.enterSim(); } catch (e) { }
+      builtObjs = cad.objs ? cad.objs.size : 0;
       await new Promise(f => setTimeout(f, 300));
       mats(); if (EVENT) pickDefault(); toolbox();
       if (mine && pending) { const st = pending.prog || pending.keep; pending = null; if (st) { try { putBlocks(st); } catch (e) { } } }
@@ -312,14 +347,18 @@
     if (ev !== EVENT) return;
     header(); mats(); sim();
     const loaded = await robot(ev);
-    seenModel = null; await watch();
+    // 0.4초마다 도는 watch 가 마침 돌고 있으면(첫 화면에서 들어올 때) 끝나기를 기다렸다가, 새 로봇으로 한 번 더 확실히 만듦.
+    // (기다리지 않으면 watch() 가 '바쁨'으로 그냥 돌아와, 로봇이 덜 만들어진 채 준비 끝으로 넘어갔음)
+    for (let i = 0; i < 1800 && busy; i++) await sleep(50);
+    { let done = false; try { const c = window.__cad; done = seenModel === c.model && seenParts === (c.model.parts || []).length && builtObjs === seenParts && c.objs.size === seenParts; } catch (e) { }
+      if (!done) { seenModel = null; await watch(); } }                          // 이미 이 로봇으로 만들어져 있으면 다시 만들지 않음
+    for (let i = 0; i < 1800 && busy; i++) await sleep(50);
     if (ev !== EVENT) return;
     sim(); mats();
     pickDefault(); toolbox();
     await new Promise(f => setTimeout(f, 300));
     // 도면의 프로그램을 블록 창에 확실히 넣음 (앱을 막 연 직후에는 앱이 기본 예제 블록으로 덮어쓰는 일이 있음)
-    if (loaded && loaded.prog) { try { const B = window.Blockly, ws = window.__wb.ws(); B.Events.disable(); try { ws.clear(); B.serialization.workspaces.load(loaded.prog, ws); } finally { B.Events.enable(); }
-      try { ws.clearUndo(); if (ws.zoomToFit) { ws.zoomToFit(); if (ws.scale > 1) { ws.setScale(1); ws.scrollCenter(); } } else ws.scrollCenter(); } catch (e) { } window.__wb.save(); } catch (e) { } }
+    if (loaded && loaded.prog) { try { putBlocks(loaded.prog); } catch (e) { } }
     if (loaded) setAuto({ file: EVENTS[ev].robot, sig: progSig() });
     if (ev === EVENT) window.__rfSim.ready = true;
   }
@@ -354,7 +393,8 @@
       return [...out]; };
     const load0 = S.load;
     S.load = function (state, target, opts) {
-      const miss = target === ws ? missing(state) : [];
+      let cur = ws; try { cur = window.__wb.ws() || ws; } catch (e) { }
+      const miss = (target === ws || target === cur) ? missing(state) : [];
       if (!miss.length) return load0.apply(this, arguments);
       if (lastGood) { try { load0.call(this, lastGood, target, opts); } catch (e) { } }
       const msg = pick(UI.noBlock).replace('{0}', miss.slice(0, 3).join(', '));
