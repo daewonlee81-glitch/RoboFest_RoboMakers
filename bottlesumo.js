@@ -7,7 +7,7 @@
 //   · 기록: 병 5개가 모두 떨어진 시각(완료 시간) · 로봇이 떨어진 시각(생존 시간) · 2분까지 남아 있으면 120초.
 //   · 병을 떨어뜨린 뒤 3초 안에 로봇이 떨어지면 감점(순위 기준 ③). 이 3초는 기록에 넣지 않음.
 //   · 순위(시드) 기준: ① 출발 과제 ② 떨어뜨린 병 수 ③ 3초 생존 ④ 완료·생존 시간 — 점수 합계는 없습니다.
-//   · 대전(head-to-head)은 들어 있지 않습니다.
+//   · 대전(head-to-head) 연습 경기장(bs27_h2h)과 부문·제원 모형·런 기록표는 아래 "부문 · 제원" · "대전 연습" 에 있습니다.
 (() => {
   'use strict';
   const U = window.__umc; if (!U || !U.mats) return;
@@ -38,7 +38,7 @@
     "After any bottle is pushed off the robot must stay intact on the table for 3 seconds (not counted in the time).": ["ボトルを落とした後、ロボットは3秒間テーブルの上に壊れずに残らなければなりません(この3秒は記録に含めません)。", "推下瓶子后，机器人必须完好地留在桌上3秒(这3秒不计入成绩)。", "Después de tirar una botella, el robot debe permanecer intacto sobre la mesa 3 segundos (no cuentan en el tiempo)."],
     "Seeding order — top first": ["順位(シード)の基準 — 上から順に", "排名(种子)依据 — 从上到下", "Orden de clasificación — de arriba abajo"],
     "① Start Task  ② number of bottles  ③ staying 3 s after a bottle  ④ Completion or Survival Time": ["① スタート課題の達成  ② 落としたボトル数  ③ ボトルを落とした後3秒の生存  ④ 完了タイムまたは生存タイム", "① 完成出发任务  ② 推下的瓶数  ③ 推下瓶子后生存3秒  ④ 完成时间或生存时间", "① Tarea de salida  ② número de botellas  ③ permanecer 3 s tras una botella  ④ tiempo de finalización o de supervivencia"],
-    "Simulator: bottles are pushed in a simplified way. Head-to-head games are not included.": ["シミュレーター: ボトルは押して動かす簡易モデルです。対戦(head-to-head)は含まれていません。", "模拟器：瓶子按简化方式被推动。不包含对战(head-to-head)。", "Simulador: las botellas se empujan de forma simplificada. No incluye los enfrentamientos (head-to-head)."],
+    "Simulator: bottles are pushed in a simplified way. Practise head-to-head on the \"Head-to-head practice\" field.": ["シミュレーター: ボトルは押して動かす簡易モデルです。対戦は「対戦練習」フィールドで練習します。", "模拟器：瓶子按简化方式被推动。对战请在“对战练习”场地练习。", "Simulador: las botellas se empujan de forma simplificada. El duelo se practica en el campo «Práctica de duelo»."],
     "① Start Task — no movement for 3 s": ["① スタート課題 — 3秒間動かない", "① 出发任务 — 3秒内不移动", "① Tarea de salida — sin moverse 3 s"],
     " s": ["秒", "秒", " s"],
     "② Bottles off the table": ["② 落としたボトル", "② 推下的瓶子", "② Botellas fuera de la mesa"],
@@ -88,6 +88,276 @@
   const lay = () => LAY || (LAY = gen());
   const thOf = d => Math.PI - d * Math.PI / 4;              // d: 0 = 북 … 2 = 동 … 4 = 남 (app 의 th: π = 북, π/2 = 동, 0 = 남)
 
+  // ───── 부문 · 제원 (수업용 간단 모형) ─────
+  //   규정(BottleSumo 2027 V2)의 부문 제한으로 로봇을 검사하고, 무게·모터로 "미는 힘"과 "최고 속도"를 계산해 간단 모드의 움직임에 반영합니다.
+  //   · 모터 한계 = 주행 모터 수 × 정지 토크 × (전압 ÷ 9 V) ÷ 바퀴 반지름      · 접지력 한계 = 마찰계수 0.9 × 무게 × 9.8
+  //   · 미는 힘 = 둘 중 작은 쪽. 병 하나를 미는 데 약 4.4 N (모래 1 kg, 마찰계수 0.45 로 가정) — 힘이 모자라면 로봇이 멈추고 바퀴만 헛돕니다.
+  //   · 최고 속도 = 무부하 회전수 × (전압 ÷ 9 V) × 바퀴 둘레. 프로그램이 이보다 빠르게 시키면 점수판에 알려 줍니다(움직임은 바꾸지 않음).
+  //   모터 수치: philohome.com/motors/motorcomp.htm (9 V 실측), VEX IQ 는 제조사 사양. 실제 로봇과 다를 수 있는 추정입니다.
+  const KEY2 = 'bs27_h2h', LABEL2 = 'BottleSumo 2027 · 대전 연습';
+  if (U.i18n) U.i18n[LABEL2] = ['BottleSumo 2027 · Head-to-head practice', 'BottleSumo 2027 · 対戦練習', 'BottleSumo 2027 · 对战练习', 'BottleSumo 2027 · Práctica de duelo'];
+  Object.assign(TR, {
+    "Division · specs · log": ["部門・諸元・記録", "组别·参数·记录", "División · datos · registro"],
+    "Division": ["部門", "组别", "División"], "Robot mass (kg)": ["ロボットの重さ (kg)", "机器人质量 (kg)", "Masa del robot (kg)"],
+    "Drive motors": ["走行モーター", "驱动电机", "Motores de tracción"], "Custom (Unlimited)": ["カスタム (Unlimited)", "自定义 (Unlimited)", "Personalizado (Unlimited)"],
+    "Stall torque (N·cm)": ["ストールトルク (N·cm)", "堵转扭矩 (N·cm)", "Par de bloqueo (N·cm)"], "No-load speed (rpm)": ["無負荷回転数 (rpm)", "空载转速 (rpm)", "Velocidad sin carga (rpm)"],
+    "Apply to the robot's motion": ["ロボットの動きに反映する", "应用到机器人的运动", "Aplicar al movimiento del robot"],
+    "Motor limit": ["モーターの限界", "电机极限", "Límite del motor"], "Traction limit": ["グリップの限界", "抓地力极限", "Límite de tracción"],
+    "Pushing force": ["押す力", "推力", "Fuerza de empuje"], "Top speed": ["最高速度", "最高速度", "Velocidad máxima"],
+    "limited by traction — add weight over the drive wheels": ["グリップが限界 — 駆動輪の上に重さを足す", "受抓地力限制 — 在驱动轮上方加重", "limitada por la tracción — añade peso sobre las ruedas motrices"],
+    "limited by the motors": ["モーターが限界", "受电机限制", "limitada por los motores"],
+    "Inspection": ["検査", "检查", "Inspección"], "Size": ["サイズ", "尺寸", "Tamaño"], "Mass": ["重さ", "质量", "Masa"], "Motors": ["モーター", "电机", "Motores"], "Sensors": ["センサー", "传感器", "Sensores"],
+    "not allowed in Classic": ["Classic では使用不可", "Classic 组不允许", "no permitido en Classic"], "max": ["最大", "最多", "máx."],
+    "Run log": ["ラン記録", "运行记录", "Registro"], "Clear": ["消去", "清除", "Borrar"], "No runs yet. A run is logged when it ends.": ["まだ記録がありません。ランが終わると記録されます。", "还没有记录。运行结束后自动记录。", "Aún no hay registros. Cada prueba se anota al terminar."],
+    "Last {0}: completed {1} · average completion {2} s · average bottles {3}": ["直近{0}回: 完了{1}回 · 平均完了タイム{2}秒 · 平均ボトル{3}本", "最近{0}次：完成{1}次 · 平均完成时间{2}秒 · 平均{3}瓶", "Últimas {0}: completadas {1} · media {2} s · botellas {3}"],
+    "Start": ["スタート", "出发", "Salida"], "Bottles": ["ボトル", "瓶子", "Botellas"], "3 s": ["3秒", "3秒", "3 s"], "Time": ["タイム", "时间", "Tiempo"], "Setup": ["設定", "设置", "Ajuste"],
+    "A simplified classroom model — measure the real robot. Bottle: about 4.4 N each.": ["授業用の簡易モデルです。実機で測って確かめてください。ボトル1本: 約4.4 N。", "课堂用简化模型，请用真实机器人测量确认。每个瓶子约4.4 N。", "Modelo simplificado para clase: mide el robot real. Botella: unos 4,4 N."],
+    "The programmed speed ({0} cm/s) is above this motor's top speed ({1} cm/s) — the real robot will be slower.": ["プログラムの速度({0} cm/s)がこのモーターの最高速度({1} cm/s)を超えています — 実機はもっと遅くなります。", "程序速度({0} cm/s)超过该电机的最高速度({1} cm/s) — 真实机器人会更慢。", "La velocidad programada ({0} cm/s) supera la máxima de este motor ({1} cm/s): el robot real irá más lento."],
+    "inspection ✔": ["検査 ✔", "检查 ✔", "inspección ✔"], "inspection ✖ {0}": ["検査 ✖ {0}件", "检查 ✖ {0}项", "inspección ✖ {0}"],
+    "Head-to-head practice — push the opponent off the table (2 min, best of 3)": ["対戦練習 — 相手をテーブルの外へ押し出す (2分、3ゲーム中2勝)", "对战练习 — 把对手推出桌面 (2分钟，三局两胜)", "Práctica de duelo — saca al rival de la mesa (2 min, al mejor de 3)"],
+    "Game {0}": ["第{0}ゲーム", "第{0}局", "Juego {0}"], "right sides facing": ["右側を向け合う", "右侧相对", "lados derechos enfrentados"], "left sides facing": ["左側を向け合う", "左侧相对", "lados izquierdos enfrentados"], "back to back": ["背中合わせ", "背靠背", "espalda con espalda"],
+    "Me": ["自分", "我方", "Yo"], "Opponent": ["相手", "对手", "Rival"], "Opponent level": ["相手の強さ", "对手强度", "Nivel del rival"],
+    "Standing box": ["動かない箱", "不动的箱子", "Caja inmóvil"], "Normal": ["ふつう", "普通", "Normal"], "Strong": ["強い", "强", "Fuerte"],
+    "Start Task — no movement for 3 s": ["スタート課題 — 3秒間動かない", "出发任务 — 3秒内不移动", "Tarea de salida — sin moverse 3 s"],
+    "You win — the opponent is off the table.": ["勝ち — 相手がテーブルから落ちました。", "获胜 — 对手掉出桌面。", "Ganas: el rival cayó de la mesa."],
+    "You lose — your robot fell off the table.": ["負け — ロボットがテーブルから落ちました。", "失败 — 机器人掉出桌面。", "Pierdes: tu robot cayó de la mesa."],
+    "Two minutes are up — no winner (replay).": ["2分経過 — 勝者なし (再試合)。", "2分钟到 — 无胜者 (重赛)。", "Dos minutos: sin ganador (se repite)."],
+    "The program ended — press ▶ to try again.": ["プログラムが終了しました — ▶ でもう一度。", "程序结束 — 按 ▶ 重试。", "El programa terminó: pulsa ▶ para repetir."],
+    "Next game": ["次のゲーム", "下一局", "Siguiente juego"], "New match": ["新しいマッチ", "新比赛", "Nuevo duelo"], "Match won!": ["マッチ勝利！", "赢得比赛！", "¡Duelo ganado!"], "Match lost.": ["マッチ負け。", "输掉比赛。", "Duelo perdido."],
+    "Opponent push {0} N · my push {1} N": ["相手の押す力 {0} N · 自分の押す力 {1} N", "对手推力 {0} N · 我方推力 {1} N", "Empuje rival {0} N · mi empuje {1} N"],
+    "Simulator: a simplified force model, not the real physics. Real games are decided on the real table.": ["シミュレーター: 簡易な力のモデルで、実際の物理ではありません。", "模拟器：简化的力模型，不是真实物理。", "Simulador: modelo de fuerzas simplificado, no la física real."],
+  });
+  const DIVS = { jc: ['Junior Classic', 1.2, 21, true], sc: ['Senior Classic', 1.5, 30, true], ju: ['Junior Unlimited', 2.5, 30, false], su: ['Senior Unlimited', 3, 30, false] };   // 이름 · 최대 kg · 최대 cm · Classic
+  // 모터: [한국어, 영어, 정지 토크 N·cm(9 V), 무부하 rpm(9 V), 쓰는 전압 V, Classic 허용]
+  const MOTORS = {
+    spL: ['SPIKE 라지 (허브 7.3 V)', 'SPIKE Large (hub 7.3 V)', 33.5, 213, 7.3, true],
+    spM: ['SPIKE 미디엄 (허브 7.3 V)', 'SPIKE Medium (hub 7.3 V)', 13.5, 228, 7.3, true],
+    ev3L: ['EV3 라지 (충전지 7.4 V)', 'EV3 Large (rechargeable 7.4 V)', 43, 175, 7.4, true],
+    ev3L9: ['EV3 라지 (AA 6개 9 V)', 'EV3 Large (6 × AA, 9 V)', 43, 175, 9, true],
+    nxt: ['NXT (AA 6개 9 V)', 'NXT (6 × AA, 9 V)', 50, 170, 9, true],
+    vex: ['VEX IQ 스마트 모터', 'VEX IQ Smart Motor', 41.4, 120, 9, true],
+    ev3M: ['EV3 미디엄 (충전지 7.4 V)', 'EV3 Medium (rechargeable 7.4 V)', 15, 260, 7.4, false],
+    custom: ['사용자 지정 (Unlimited)', 'Custom (Unlimited)', 0, 0, 9, false],
+  };
+  const MU = 0.9, BOTTLE_N = 0.45 * BOTTLE.mass * 9.8;       // 바퀴 마찰계수(가정) · 병 하나를 미는 힘 ≈ 4.4 N
+  const store = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } return null; };
+  const SP = Object.assign({ div: 'sc', kg: null, motor: 'spL', n: 2, ct: 100, crpm: 200, on: true }, store('bs.spec') || {});
+  if (!DIVS[SP.div]) SP.div = 'sc'; if (!MOTORS[SP.motor]) SP.motor = 'spL';
+  const saveSpec = () => store('bs.spec', SP);
+  const RUNS = store('bs.runs') || [];
+  const saveRuns = () => { while (RUNS.length > 40) RUNS.shift(); store('bs.runs', RUNS); };
+  const robotKg = () => { if (SP.kg > 0) return SP.kg; try { const m = Number(document.querySelector('#simMass').value); if (m >= 50) return Math.round(m / 10) / 100; } catch (e) { } return 0.6; };
+  const wheelD = () => { try { const d = Number(U.robot().d); if (d > 10) return d; } catch (e) { } return 56; };
+  function calc() {
+    const m = MOTORS[SP.motor], cus = SP.motor === 'custom', f = (cus ? 9 : m[4]) / 9, kg = robotKg(), d = wheelD();
+    const tq = (cus ? Number(SP.ct) || 0 : m[2]) * f, rpm = (cus ? Number(SP.crpm) || 0 : m[3]) * f;
+    const motorN = SP.n * tq / (d / 20), tractionN = MU * kg * 9.8;
+    return { kg, d, motorN, tractionN, push: Math.min(motorN, tractionN), by: motorN <= tractionN ? 'motor' : 'traction', vmax: rpm / 60 * Math.PI * d };   // vmax: mm/s
+  }
+  function checks() {
+    const dv = DIVS[SP.div], out = [];
+    let big = null, nm = null, ns = null;
+    try { const h = U.robot().half; big = Math.max(h.x1 - h.x0, h.z1 - h.z0) / 10; } catch (e) { }
+    try { const r = U.robot(); nm = Object.values(r.ports || {}).filter(x => x && x.type === 'motor').length; ns = (r.sensors || []).length; } catch (e) { }
+    const kg = robotKg();
+    if (big != null) out.push({ k: 'size', ok: big <= dv[2] + 1e-6, text: `${L('크기', 'Size')} ${big.toFixed(1)} cm (${L('최대', 'max')} ${dv[2]} cm)` });
+    out.push({ k: 'mass', ok: kg <= dv[1] + 1e-9, text: `${L('무게', 'Mass')} ${kg.toFixed(2)} kg (${L('최대', 'max')} ${dv[1]} kg)` });
+    if (dv[3]) {
+      out.push({ k: 'motor', ok: MOTORS[SP.motor][5] && SP.n <= 2 && (nm == null || nm <= 3), text: `${L('모터', 'Motors')} ${L(MOTORS[SP.motor][0], MOTORS[SP.motor][1])} × ${SP.n}` + (MOTORS[SP.motor][5] ? '' : ' — ' + L('Classic 에서는 쓸 수 없음', 'not allowed in Classic')) + (nm != null ? ` · ${nm} (${L('최대', 'max')} 3)` : '') });
+      if (ns != null) out.push({ k: 'sensor', ok: ns <= 4, text: `${L('센서', 'Sensors')} ${ns} (${L('최대', 'max')} 4)` });
+    }
+    return out;
+  }
+  function specLine() {
+    const c = calc(), bad = checks().filter(x => !x.ok).length;
+    return esc(`${DIVS[SP.div][0]} · ${c.kg.toFixed(2)} kg · ${L(MOTORS[SP.motor][0], MOTORS[SP.motor][1])} × ${SP.n} · ${L('미는 힘', 'Pushing force')} ${c.push.toFixed(1)} N · ` +
+      (bad ? L('검사 ✖ {0}건', 'inspection ✖ {0}').replace('{0}', bad) : L('검사 ✔', 'inspection ✔')));
+  }
+  // 간단 모드의 움직임에 반영: 미는 힘이 병을 미는 데 드는 힘보다 작으면 그 자리에서 멈춤(바퀴만 헛돎). 힘이 충분하면 그대로.
+  //   속도는 바꾸지 않음 — 실제로 모터가 느려져도 바퀴가 돈 만큼은 가므로, 여기서 이동을 줄이면 "거리로 움직이기"가 틀린 거리에서 끝남.
+  //   대신 프로그램이 시킨 속도가 이 모터의 최고 속도를 넘으면 점수판에 알려 줌 (S.over).
+  let PV = null;
+  function model(t, p) {
+    const bs = U.props().filter(o => o.kind === 'bottle' && !o.fallen);
+    const snap = () => { PV = { t, x: p.x, z: p.z, b: bs.map(o => [o, o.x, o.z]) }; };
+    if (!SP.on || !PV || t <= PV.t || t - PV.t > 1.5) return snap();
+    const dt = t - PV.t, dx = p.x - PV.x, dz = p.z - PV.z, dist = Math.hypot(dx, dz), c = calc();
+    if (dist / dt > c.vmax * 1.05 && S) S.over = Math.max(S.over || 0, dist / dt);
+    const moved = PV.b.filter(([o, x, z]) => !o.fallen && Math.hypot(o.x - x, o.z - z) > 0.3);
+    if (moved.length && dist > 1e-6 && moved.length * BOTTLE_N >= c.push) {
+      p.x = PV.x; p.z = PV.z;
+      for (const [o, x, z] of moved) { o.x = x; o.z = z; }
+    }
+    snap();
+  }
+  // 기록표
+  function addRun(r) {
+    RUNS.push({ at: Date.now(), div: SP.div, kg: robotKg(), motor: SP.motor, n: SP.n, on: !!SP.on, start: r.startOK, bottles: r.bottles, surv: r.surv, kind: r.end.kind, time: Math.round(r.time * 100) / 100 });
+    saveRuns(); renderPanel();
+  }
+  function runsCSV() {
+    const rows = [['no', 'date', 'division', 'mass_kg', 'motor', 'drive_motors', 'model', 'start_task', 'bottles', 'survive_3s', 'result', 'time_s']];
+    RUNS.forEach((r, i) => rows.push([i + 1, new Date(r.at).toISOString(), DIVS[r.div] ? DIVS[r.div][0] : r.div, r.kg, MOTORS[r.motor] ? MOTORS[r.motor][1] : r.motor, r.n, r.on ? 'on' : 'off', r.start === true ? 'ok' : r.start === false ? 'fail' : '', r.bottles, r.surv === true ? 'ok' : r.surv === false ? 'fail' : '', r.kind, r.time]));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + rows.map(x => x.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n')], { type: 'text/csv' }));
+    a.download = 'bottlesumo-runs.csv'; document.body.appendChild(a); a.click(); a.remove();
+  }
+  // 패널 (점수판은 화면마다 다시 그려지므로 입력 칸은 따로 둔 상자에)
+  let PANEL = null;
+  function panel() {
+    if (PANEL) { PANEL.remove(); PANEL = null; return; }
+    PANEL = document.createElement('div'); PANEL.id = 'bsPanel';
+    PANEL.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:60;width:360px;max-width:calc(100vw - 24px);max-height:calc(100vh - 90px);overflow:auto;background:#fff;color:#1b1f27;border:1px solid #c9cfdb;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:12px 14px;font-size:13px;line-height:1.5';
+    PANEL.addEventListener('change', e => {
+      const k = e.target.dataset.k; if (!k) return;
+      if (k === 'on') SP.on = e.target.checked; else if (k === 'div' || k === 'motor') SP[k] = e.target.value; else SP[k] = Number(e.target.value) || (k === 'kg' ? null : 0);
+      if (k === 'kg' && SP.kg) { try { const m = document.querySelector('#simMass'); m.value = Math.round(SP.kg * 1000); m.dispatchEvent(new Event('change', { bubbles: true })); } catch (e2) { } }
+      if (k === 'n') SP.n = Math.max(1, Math.min(4, Math.round(SP.n)));
+      saveSpec(); renderPanel(); if (S) S.frozen = null;
+    });
+    PANEL.addEventListener('click', e => { const a = e.target.dataset.a; if (a === 'close') panel(); else if (a === 'csv') runsCSV(); else if (a === 'clear') { RUNS.length = 0; saveRuns(); renderPanel(); } });
+    document.body.appendChild(PANEL); renderPanel();
+  }
+  function renderPanel() {
+    if (!PANEL) return;
+    const c = calc(), ck = checks(), opt = (o, cur, f) => Object.keys(o).map(k => `<option value="${k}"${k === cur ? ' selected' : ''}>${esc(f(o[k]))}</option>`).join('');
+    const row = (lab, html) => `<div style="display:flex;gap:8px;align-items:center;margin:3px 0"><label style="flex:0 0 118px;color:#4a5163">${esc(lab)}</label><div style="flex:1;min-width:0">${html}</div></div>`;
+    const inp = 'style="width:100%;box-sizing:border-box;padding:3px 5px"';
+    const last = RUNS.slice(-5), done = last.filter(r => r.kind === 'done');
+    const sum = last.length ? L('최근 {0}회: 완료 {1}회 · 평균 완료 시간 {2}초 · 평균 병 {3}개', 'Last {0}: completed {1} · average completion {2} s · average bottles {3}').replace('{0}', last.length).replace('{1}', done.length)
+      .replace('{2}', done.length ? (done.reduce((a, r) => a + r.time, 0) / done.length).toFixed(2) : '—').replace('{3}', (last.reduce((a, r) => a + r.bottles, 0) / last.length).toFixed(1)) : L('아직 기록이 없습니다. 런이 끝나면 기록됩니다.', 'No runs yet. A run is logged when it ends.');
+    const mark = v => v === true ? '✔' : v === false ? '✖' : '·';
+    PANEL.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><b>⚙ ${esc(L('부문·제원·기록', 'Division · specs · log'))}</b><button class="small" data-a="close">✕</button></div>` +
+      row(L('부문', 'Division'), `<select data-k="div" ${inp}>${opt(DIVS, SP.div, v => `${v[0]} (${v[1]} kg · ${v[2]} cm)`)}</select>`) +
+      row(L('로봇 무게 (kg)', 'Robot mass (kg)'), `<input data-k="kg" type="number" min="0.1" max="5" step="0.05" value="${c.kg.toFixed(2)}" ${inp}>`) +
+      row(L('주행 모터', 'Drive motors'), `<select data-k="motor" ${inp}>${opt(MOTORS, SP.motor, v => L(v[0], v[1]))}</select>`) +
+      row('× ' + L('주행 모터', 'Drive motors'), `<input data-k="n" type="number" min="1" max="4" step="1" value="${SP.n}" ${inp}>`) +
+      (SP.motor === 'custom' ? row(L('정지 토크 (N·cm)', 'Stall torque (N·cm)'), `<input data-k="ct" type="number" min="1" max="2000" value="${SP.ct}" ${inp}>`) + row(L('무부하 회전수 (rpm)', 'No-load speed (rpm)'), `<input data-k="crpm" type="number" min="1" max="3000" value="${SP.crpm}" ${inp}>`) : '') +
+      `<label style="display:block;margin:4px 0"><input data-k="on" type="checkbox"${SP.on ? ' checked' : ''}> ${esc(L('로봇의 움직임에 반영하기', "Apply to the robot's motion"))}</label>` +
+      `<div style="background:#f5f7fa;border-radius:6px;padding:8px 10px;margin:6px 0">` +
+      `${esc(L('모터 한계', 'Motor limit'))} <b>${c.motorN.toFixed(1)} N</b> · ${esc(L('접지력 한계', 'Traction limit'))} <b>${c.tractionN.toFixed(1)} N</b><br>` +
+      `${esc(L('미는 힘', 'Pushing force'))} <b>${c.push.toFixed(1)} N</b> — ${esc(c.by === 'traction' ? L('접지력이 한계 — 구동 바퀴 위에 무게를 더하기', 'limited by traction — add weight over the drive wheels') : L('모터가 한계', 'limited by the motors'))}<br>` +
+      `${esc(L('최고 속도', 'Top speed'))} <b>${(c.vmax / 10).toFixed(0)} cm/s</b> (${esc(L('바퀴', 'wheel'))} ${c.d.toFixed(0)} mm)</div>` +
+      `<b>${esc(L('검사', 'Inspection'))} — ${esc(DIVS[SP.div][0])}</b><br>` + ck.map(x => `<span style="color:${x.ok ? '#12805c' : '#d22323'}">${x.ok ? '✔' : '✖'} ${esc(x.text)}</span>`).join('<br>') +
+      `<div style="color:#767676;margin:6px 0">${esc(L('수업용 간단 모형입니다. 실제 로봇으로 재서 확인하세요. 병 하나: 약 4.4 N.', 'A simplified classroom model — measure the real robot. Bottle: about 4.4 N each.'))}</div>` +
+      `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><b>📋 ${esc(L('런 기록', 'Run log'))}</b><span><button class="small" data-a="csv"${RUNS.length ? '' : ' disabled'}>⬇ CSV</button> <button class="small" data-a="clear"${RUNS.length ? '' : ' disabled'}>${esc(L('지우기', 'Clear'))}</button></span></div>` +
+      `<div style="margin:4px 0">${esc(sum)}</div>` +
+      (RUNS.length ? `<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left;border-bottom:1px solid #1b2a4a"><th>#</th><th>${esc(L('출발', 'Start'))}</th><th>${esc(L('병', 'Bottles'))}</th><th>${esc(L('3초', '3 s'))}</th><th style="text-align:right">${esc(L('시간', 'Time'))}</th><th>${esc(L('설정', 'Setup'))}</th></tr></thead><tbody>` +
+        RUNS.map((r, i) => [i, r]).slice(-10).reverse().map(([i, r]) => `<tr style="border-bottom:1px solid #e3e6ec"><td>${i + 1}</td><td>${mark(r.start)}</td><td>${r.bottles}/${NB}</td><td>${mark(r.surv)}</td><td style="text-align:right">${r.kind === 'done' ? '' : '(' }${r.time.toFixed(2)}${r.kind === 'done' ? '' : ')'}</td><td>${esc((DIVS[r.div] || [r.div])[0].replace('Junior ', 'J').replace('Senior ', 'S').replace('Classic', 'C').replace('Unlimited', 'U'))} ${r.kg} kg</td></tr>`).join('') + `</tbody></table>` : '');
+  }
+
+  // ───── 대전 연습 (head-to-head) — 같은 테이블, 병 없음, 상대 로봇 1대 ─────
+  //   규정 9: 한 게임 최대 2분, 2게임을 먼저 이기면 매치 승. 출발 방향: 1게임 서로 오른쪽, 2게임 서로 왼쪽, 3게임 등을 맞댐. 3초 지연 뒤 출발.
+  //   상대는 3초 뒤 내 로봇 쪽으로 돌아서 다가와 밉니다 (가장자리 앞에서는 스스로 멈춤). 밀고 밀리는 것은 "미는 힘"을 견주는 간단 모형입니다:
+  //   둘 다 밀면 힘이 센 쪽이 (힘 차이 ÷ 센 힘) 만큼의 속도로 밀고, 한쪽만 밀면 상대가 버티는 힘(접지력의 80%)보다 세야 밀립니다.
+  const MT = Object.assign({ game: 1, wins: [0, 0], level: 1 }, store('bs.h2h') || {});
+  const saveH = () => store('bs.h2h', MT);
+  const LEVELS = [['서 있는 상자', 'Standing box', 0, 0.6], ['보통', 'Normal', 150, 0.8], ['강함', 'Strong', 260, 1.0]];   // 이름 · 속도 mm/s · 부문 접지력 한계 대비 힘
+  const OPP = { half: 90, hgt: 120, r: 105 };
+  const STARTS = [[Math.PI, 0, ['서로 오른쪽', 'right sides facing']], [0, Math.PI, ['서로 왼쪽', 'left sides facing']], [-Math.PI / 2, Math.PI / 2, ['등을 맞댐', 'back to back']]];   // 내 방향 · 상대 방향
+  const isH2H = () => { const m = U.mat && U.mat(); return !!(m && m.key === KEY2); };
+  const oppForce = () => MU * DIVS[SP.div][1] * 9.8 * LEVELS[MT.level][3];
+  let HS = null;
+  const fresh2 = () => ({ t: -1, started: false, t0: 0, el: 0, p0: null, moved: null, end: null, o: null, pv: null, frozen: null });
+  const oppProp = () => U.props().find(o => o.kind === 'opp');
+  function track2() {
+    const t = U.time(), p = U.pose(), q = U.sim(), o = oppProp();
+    if (!HS || t < HS.t - 1e-6) HS = fresh2();
+    const running = !!(q && q.running && !q.running.stopped);
+    if (running && HS.end && HS.end.kind === 'stop') HS = fresh2();
+    HS.t = t;
+    if (!o) return;
+    if (!HS.o) HS.o = { x: 150, z: 0, th: STARTS[(MT.game - 1) % 3][1] };
+    const O = HS.o, put = () => { o.x = O.x; o.z = O.z; o.th = O.th; };
+    if (HS.end) return put();
+    if (running && !HS.started) { HS.started = true; HS.t0 = t < 1 ? 0 : t; HS.p0 = { x: p.x, z: p.z, th: p.th }; HS.pv = { t, x: p.x, z: p.z }; }
+    if (!HS.started) return put();
+    const el = HS.el = t - HS.t0, pv = HS.pv, dt = Math.max(0, Math.min(0.5, t - pv.t));
+    if (HS.moved == null && (Math.hypot(p.x - HS.p0.x, p.z - HS.p0.z) > 2 || Math.abs(p.th - HS.p0.th) > 0.01)) HS.moved = el;
+    const c = calc(), lv = LEVELS[MT.level];
+    const dx = p.x - pv.x, dz = p.z - pv.z, dist = Math.hypot(dx, dz);
+    // 상대: 3초 뒤 내 쪽으로 돌아서 전진 (가장자리 앞에서는 멈춤)
+    let odx = 0, odz = 0;
+    if (el >= DELAY && lv[2] > 0 && dt > 0) {
+      const want = Math.atan2(p.x - O.x, p.z - O.z);                 // th: 0 = 남(+z), π/2 = 동(+x)
+      let dth = want - O.th; while (dth > Math.PI) dth -= 2 * Math.PI; while (dth < -Math.PI) dth += 2 * Math.PI;
+      const turn = 2.2 * dt; O.th += Math.max(-turn, Math.min(turn, dth));
+      if (Math.abs(dth) < 0.35) {
+        const sx = Math.sin(O.th), sz = Math.cos(O.th), nx = O.x + sx * lv[2] * dt, nz = O.z + sz * lv[2] * dt, fx = nx + sx * (OPP.half + 40), fz = nz + sz * (OPP.half + 40);
+        if (Math.abs(fx) < W / 2 && Math.abs(fz) < H / 2) { odx = nx - O.x; odz = nz - O.z; O.x = nx; O.z = nz; }
+      }
+    }
+    // 맞닿음: 원 두 개로 근사 (내 로봇 반지름 = 바닥 크기에서)
+    let rr = 100; try { const h = U.robot().half; rr = Math.max(60, Math.hypot(h.x1 - h.x0, h.z1 - h.z0) / 2 * 0.8); } catch (e) { }
+    let nx = O.x - p.x, nz = O.z - p.z, gap = Math.hypot(nx, nz);
+    if (gap < rr + OPP.r) {
+      if (gap < 1e-6) { nx = 1; nz = 0; gap = 1; } nx /= gap; nz /= gap;
+      const un = dx * nx + dz * nz, on = -(odx * nx + odz * nz);      // 서로를 향해 움직인 거리
+      const me = un > 0.05 * Math.max(dist, 1e-6) && dist > 1e-6 ? (SP.on ? c.push : 1e9) : 0, op = on > 1e-6 ? oppForce() : 0;
+      const holdMe = MU * c.kg * 9.8 * 0.8, holdOp = lv[2] > 0 ? oppForce() * 0.8 : MU * DIVS[SP.div][1] * 9.8 * lv[3];
+      let adv = 0;                                                    // 맞닿은 둘이 함께 움직이는 거리 (+ = 상대 쪽으로)
+      if (me && op) adv = me >= op ? un * (me - op) / me : -on * (op - me) / op;
+      else if (me) adv = me > holdOp ? un * (1 - holdOp / me) : 0;
+      else if (op) adv = op > holdMe ? -on * (1 - holdMe / op) : 0;
+      // 접선 방향 이동은 그대로 두고, 맞닿는 방향만 다시 놓음
+      const tx = -nz, tz = nx, ut = dx * tx + dz * tz, base = (pv.x * nx + pv.z * nz);
+      const along = base + Math.min(un, adv);                         // 내 로봇의 n 방향 좌표 (밀린 만큼 · 물러나는 것은 그대로)
+      const lat = pv.x * tx + pv.z * tz + ut;
+      p.x = nx * along + tx * lat; p.z = nz * along + tz * lat;
+      const g2 = (O.x - p.x) * nx + (O.z - p.z) * nz;                 // 아직 겹쳐 있으면 상대를 맞닿는 자리로
+      if (g2 < rr + OPP.r) { O.x += nx * (rr + OPP.r - g2); O.z += nz * (rr + OPP.r - g2); }
+    }
+    put();
+    HS.pv = { t, x: p.x, z: p.z };
+    // 끝: 상대가 테이블 밖 / 내 로봇이 떨어짐 / 2분 / 프로그램 끝
+    const oppOut = Math.abs(O.x) > W / 2 || Math.abs(O.z) > H / 2;
+    if ((q && q.fell) || Math.abs(p.x) > W / 2 || Math.abs(p.z) > H / 2) HS.end = { kind: 'lose', time: el };   // 밀려서 나간 경우는 엔진이 알려 주지 않으므로 가운데 좌표로도 확인
+    else if (oppOut) HS.end = { kind: 'win', time: el };
+    else if (el >= LIMIT) HS.end = { kind: 'draw', time: LIMIT };
+    else if (!running) HS.end = { kind: 'stop', time: el };
+    if (HS.end && (HS.end.kind === 'win' || HS.end.kind === 'lose')) { MT.wins[HS.end.kind === 'win' ? 0 : 1]++; saveH(); try { const stop = document.querySelector('#simStop'); if (running && stop) stop.click(); } catch (e) { } }
+  }
+  const redraw2 = () => {
+    if (!isH2H() || !sel || typeof sel.onchange !== 'function') return;
+    try { const q = U.sim(), stop = document.querySelector('#simStop'); if (q && q.running && !q.running.stopped && stop) stop.click(); } catch (e) { }
+    HS = null; sel.value = KEY2; sel.onchange({ target: sel });
+  };
+  function nextGame() { if (Math.max(MT.wins[0], MT.wins[1]) >= 2) return newMatch(); MT.game = MT.game % 3 + 1; saveH(); redraw2(); }
+  function newMatch() { MT.game = 1; MT.wins = [0, 0]; saveH(); redraw2(); }
+  function setLevel(v) { MT.level = Math.max(0, Math.min(2, Number(v) || 0)); saveH(); redraw2(); }
+  function info2() {
+    try {
+      if (GUIDE) return guideHTML();
+      track2();
+      const g = (MT.game - 1) % 3, st = STARTS[g], c = calc(), over = Math.max(MT.wins[0], MT.wins[1]) >= 2;
+      const b2 = `<button class="small" style="margin-left:6px" onpointerdown="window.__bs.nextGame()">▶ ${esc(over ? L('새 매치', 'New match') : L('다음 게임', 'Next game'))}</button>` +
+        `<button class="small" style="margin-left:4px" onpointerdown="window.__bs.newMatch()">↺ ${esc(L('새 매치', 'New match'))}</button>` +
+        `<button class="small" style="margin-left:4px" onpointerdown="window.__bs.panel()">⚙ ${esc(L('부문·제원·기록', 'Division · specs · log'))}</button>`;
+      const lv = LEVELS.map((v, i) => `<button class="small" style="margin-left:4px;${i === MT.level ? 'font-weight:700;outline:2px solid #3d8bfd' : ''}" onpointerdown="window.__bs.setLevel(${i})">${esc(L(v[0], v[1]))}</button>`).join('');
+      const startOK = HS.moved == null ? (HS.started && HS.el >= DELAY ? true : null) : HS.moved >= DELAY - 0.05;
+      const col = v => v === true ? '#12805c' : v === false ? '#d22323' : '#8a94a3';
+      let state = '';
+      if (HS.end) state = HS.end.kind === 'win' ? L('승리 — 상대가 테이블 밖으로 떨어졌습니다.', 'You win — the opponent is off the table.') : HS.end.kind === 'lose' ? L('패배 — 내 로봇이 테이블에서 떨어졌습니다.', 'You lose — your robot fell off the table.')
+        : HS.end.kind === 'draw' ? L('2분이 지났습니다 — 승자 없음 (재경기).', 'Two minutes are up — no winner (replay).') : L('프로그램이 끝났습니다 — ▶ 로 다시 해 보세요.', 'The program ended — press ▶ to try again.');
+      if (over) state += ' ' + (MT.wins[0] >= 2 ? L('매치 승리!', 'Match won!') : L('매치 패배.', 'Match lost.'));
+      return `<div style="display:block;line-height:1.45;max-width:520px"><b>${esc(U.T(LABEL2))}</b>${b2}<br>` +
+        `<span style="font-weight:400">${esc(L('대전 연습 — 상대를 테이블 밖으로 밀어내기 (2분, 3게임 중 2승)', 'Head-to-head practice — push the opponent off the table (2 min, best of 3)'))}</span><br>` +
+        `<span style="font-weight:400;color:#3d8bfd">${esc(L('{0}게임', 'Game {0}').replace('{0}', g + 1))} · ${esc(L(st[2][0], st[2][1]))} · ${esc(L('나', 'Me'))} <b>${MT.wins[0]}</b> : <b>${MT.wins[1]}</b> ${esc(L('상대', 'Opponent'))}</span><br>` +
+        `<span style="font-weight:400">${esc(L('상대 강도', 'Opponent level'))}${lv}</span><br>` +
+        `<span style="font-weight:400;color:${col(startOK)}">${startOK === true ? '✔' : startOK === false ? '✖' : '·'} ${esc(L('출발 과제 — 3초 동안 움직이지 않기', 'Start Task — no movement for 3 s'))}</span> · <span style="font-weight:400">${sec(Math.min(HS.el, LIMIT))} / 120.00</span><br>` +
+        `<span style="font-weight:400;color:#5b6472">${esc(L('상대가 미는 힘 {0} N · 내가 미는 힘 {1} N', 'Opponent push {0} N · my push {1} N').replace('{0}', oppForce().toFixed(1)).replace('{1}', c.push.toFixed(1)))}</span>` +
+        (state ? `<br><span style="font-weight:400;color:#c98a1a">${esc(state)}</span>` : '') +
+        `<br><span style="font-weight:400;color:#8a94a3">${esc(L('시뮬레이터: 힘을 견주는 간단 모형이며 실제 물리와 다릅니다. 실제 대전은 실제 테이블에서 확인하세요.', 'Simulator: a simplified force model, not the real physics. Real games are decided on the real table.'))}</span></div>`;
+    } catch (e) { return ''; }
+  }
+  const mat2 = {
+    key: KEY2, label: LABEL2, bs: true, w: W, h: H, raise: 45, side: 0x8d8f94, max: 2,
+    get start() { return { x: -150, z: 0, th: STARTS[(MT.game - 1) % 3][0] }; },
+    task: () => L('상대 로봇을 테이블 밖으로 밀어내기', 'Push the opponent off the table'),
+    draw(c) { c.fillStyle = '#e9e6dc'; c.fillRect(0, 0, W, H); },
+    props() { return [{ kind: 'opp', shape: 'box', w: OPP.half * 2, d: OPP.half * 2, hgt: OPP.hgt, mass: DIVS[SP.div][1], color: 0x1e5ac8, x: 150, z: 0, th: STARTS[(MT.game - 1) % 3][1], tag: '' }]; },
+    info: info2,
+  };
+
   // ───── 런 기록 ─────
   let S = null, GUIDE = false;
   const fresh = () => ({ t: -1, started: false, t0: 0, el: 0, p0: null, moved: null, out: [], fell: null, done: null, end: null, time: null, frozen: null });
@@ -103,6 +373,7 @@
     if (running && !S.started) { S.started = true; S.t0 = t < 1 ? 0 : t; S.p0 = { x: p.x, z: p.z, th: p.th }; }
     if (!S.started) return;
     const el = S.el = t - S.t0;
+    model(t, p);                                                  // 부문·제원 모형 (모터 최고 속도, 병을 미는 힘)
     if (S.moved == null && (Math.hypot(p.x - S.p0.x, p.z - S.p0.z) > 2 || Math.abs(p.th - S.p0.th) > 0.01)) S.moved = el;
     for (const o of U.props()) if (o.kind === 'bottle' && o.fallen && !o._bsOut) { o._bsOut = true; S.out.push(Math.min(el, LIMIT)); }
     if (S.fell == null && q && q.fell) S.fell = el;
@@ -112,6 +383,7 @@
     else if (S.done != null) { if (el >= S.done + DELAY) S.end = { kind: 'done', time: S.done }; }   // 완료 뒤 3초 생존을 확인하고 확정
     else if (el >= LIMIT) S.end = { kind: 'limit', time: LIMIT };
     else if (!running) S.end = { kind: 'stop', time: LIMIT, byStop: true, at: el };                 // 프로그램이 끝남 = 테이블 위에 그대로 → 120초 생존으로 기록
+    if (S.end && !S.rec) { S.rec = true; try { addRun(result()); } catch (e) { } }
   }
   // 순위 기준 값
   function result() {
@@ -128,7 +400,8 @@
   // ───── 점수판 ─────
   const sec = v => (Math.round(v * 100) / 100).toFixed(2);
   const btns = () => `<button class="small" style="margin-left:6px" onpointerdown="window.__bs.newLayout()">🎲 ${esc(L('새 배치', 'New layout'))}</button>` +
-    `<button class="small" style="margin-left:4px" onpointerdown="window.__bs.guide()">📖 ${esc(GUIDE ? L('닫기', 'Close') : L('규정 요약', 'Rules'))}</button>`;
+    `<button class="small" style="margin-left:4px" onpointerdown="window.__bs.guide()">📖 ${esc(GUIDE ? L('닫기', 'Close') : L('규정 요약', 'Rules'))}</button>` +
+    `<button class="small" style="margin-left:4px" onpointerdown="window.__bs.panel()">⚙ ${esc(L('부문·제원·기록', 'Division · specs · log'))}</button>`;
   function robotNote() {
     try {
       const h = U.robot().half; if (!h) return '';
@@ -155,7 +428,7 @@
         L('병을 떨어뜨린 뒤 3초 동안 로봇이 테이블 위에 온전히 남아야 합니다 (이 3초는 기록에 넣지 않음).', 'After any bottle is pushed off the robot must stay intact on the table for 3 seconds (not counted in the time).')]) +
       `<b>${esc(L('순위(시드) 기준 — 위에서부터', 'Seeding order — top first'))}</b>` + li([
         L('① 출발 과제 완료  ② 떨어뜨린 병 수  ③ 병을 떨어뜨린 뒤 3초 생존  ④ 완료 시간 또는 생존 시간', '① Start Task  ② number of bottles  ③ staying 3 s after a bottle  ④ Completion or Survival Time')]) +
-      `<span style="color:#8a94a3">${esc(L('시뮬레이터: 병은 밀어서 옮기는 근사입니다. 대전(head-to-head)은 들어 있지 않습니다.', 'Simulator: bottles are pushed in a simplified way. Head-to-head games are not included.'))}</span></span></div>`;
+      `<span style="color:#8a94a3">${esc(L('시뮬레이터: 병은 밀어서 옮기는 근사입니다. 대전(head-to-head)은 경기장 목록의 "대전 연습"에서 연습합니다.', 'Simulator: bottles are pushed in a simplified way. Practise head-to-head on the "Head-to-head practice" field.'))}</span></span></div>`;
   }
   function info() {
     try {
@@ -181,7 +454,9 @@
         `<span style="font-weight:400;color:#3d8bfd">${esc(pos)}</span><br>` +
         `<span style="font-weight:400">${rows.join('<br>')}<br>${rec}</span>` +
         (state ? `<br><span style="font-weight:400;color:#c98a1a">${esc(state)}</span>` : '') +
-        (note ? `<br><span style="font-weight:400;color:#8a94a3">${esc(note)}</span>` : '') + `</div>`;
+        (note ? `<br><span style="font-weight:400;color:#8a94a3">${esc(note)}</span>` : '') +
+        `<br><span style="font-weight:400;color:#5b6472">${specLine()}</span>` +
+        (S.over ? `<br><span style="font-weight:400;color:#c98a1a">${esc(L('프로그램 속도({0} cm/s)가 이 모터의 최고 속도({1} cm/s)를 넘습니다 — 실제 로봇은 더 느립니다.', 'The programmed speed ({0} cm/s) is above this motor\'s top speed ({1} cm/s) — the real robot will be slower.').replace('{0}', (S.over / 10).toFixed(0)).replace('{1}', (calc().vmax / 10).toFixed(0)))}</span>` : '') + `</div>`;
       if (r.end) S.frozen = html;
       return html;
     } catch (e) { return ''; }
@@ -197,15 +472,18 @@
     info,
   };
   U.mats[KEY] = mat;
+  U.mats[KEY2] = mat2;
 
   const sel = document.querySelector('#simMat');
   if (sel && !sel.querySelector(`[value="${KEY}"]`)) {
     const og = document.createElement('optgroup'); og.dataset.ko = GROUP; og.label = U.T(GROUP);
     const o = document.createElement('option'); o.value = KEY; o.dataset.ko = LABEL; o.textContent = U.T(LABEL); og.appendChild(o);
+    const o2 = document.createElement('option'); o2.value = KEY2; o2.dataset.ko = LABEL2; o2.textContent = U.T(LABEL2); og.appendChild(o2);
     const ref = sel.querySelector('option[value="image"]'); sel.insertBefore(og, ref ? (ref.closest('optgroup') || ref) : null);
   }
   // 다시 그리기 (🎲 새 배치 · 📖 · set). 프로그램이 돌고 있으면 먼저 ■ 정지 — 그대로 두면 화면에는 멈춘 것으로 나오는데 로봇은 새 배치에서 계속 움직임.
   const redraw = () => {
+    if (isH2H()) return redraw2();
     if (!isMine() || !sel || typeof sel.onchange !== 'function') return;
     try { const q = U.sim(), stop = document.querySelector('#simStop'); if (q && q.running && !q.running.stopped && stop) stop.click(); } catch (e) { }
     S = null; sel.value = KEY; sel.onchange({ target: sel });
@@ -216,13 +494,13 @@
   const lower = () => {
     try {
       const k = U.ctl && U.ctl(), q = U.sim(), box = document.querySelector('#simScoreBox'), cv = document.querySelector('#simCanvas');
-      if (!isMine() || !k || !box || box.hidden || !cv || (q && q.cam === 'follow') || typeof k._pan !== 'function') return;
+      if (!(isMine() || isH2H()) || !k || !box || box.hidden || !cv || (q && q.cam === 'follow') || typeof k._pan !== 'function') return;
       const b = box.getBoundingClientRect(), c = cv.getBoundingClientRect(), cover = Math.max(0, Math.min(b.bottom, c.bottom) - c.top);
       if (cover < 40) return;
       k.enablePan = true; k.screenSpacePanning = true; k._pan(0, Math.min(cover * 0.55, c.height * 0.35)); k.update();
     } catch (e) { }
   };
-  if (sel) sel.addEventListener('change', e => { if (e.target.value === KEY) setTimeout(lower, 300); });
+  if (sel) sel.addEventListener('change', e => { if (e.target.value === KEY || e.target.value === KEY2) setTimeout(lower, 300); if (e.target.value === KEY2) HS = null; });
 
   window.__bs = {
     key: KEY,
@@ -231,5 +509,7 @@
     newLayout() { LAY = null; GUIDE = false; redraw(); },
     guide() { GUIDE = !GUIDE; redraw(); },
     result: () => (S ? result() : null),
+    panel, spec: () => JSON.parse(JSON.stringify(SP)), setSpec(o) { Object.assign(SP, o); saveSpec(); renderPanel(); if (S) S.frozen = null; }, calc, checks, runs: () => RUNS.slice(), clearRuns() { RUNS.length = 0; saveRuns(); renderPanel(); },
+    h2h: () => (HS && HS.o ? JSON.parse(JSON.stringify({ game: MT.game, wins: MT.wins, level: MT.level, end: HS.end, el: HS.el, moved: HS.moved, opp: { x: HS.o.x, z: HS.o.z } })) : { game: MT.game, wins: MT.wins, level: MT.level }), nextGame, newMatch, setLevel,
   };
 })();

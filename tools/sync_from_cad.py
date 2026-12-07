@@ -48,7 +48,8 @@ DROP_SCRIPTS = {
 }
 # 독립판 전용 스크립트 (이 저장소에만 있는 파일): 맨 앞(app.js 보다 먼저) · 맨 끝
 OWN_FIRST = ["robofest-pre.js"]
-OWN_SCRIPTS = ["bottlesumo.js", "robofest.js"]  # bottlesumo.js = BottleSumo 타임 트라이얼 경기장
+OWN_SCRIPTS = ["bottlesumo.js", "rfclass.js", "robofest.js"]
+OWN_OTHER = ["vccclass.js"]  # vcc.html 에 넣는 수업용 도구  # bottlesumo.js = BottleSumo 경기장 · rfclass.js = 수업용 도구(측정 연습, 모의 대회 타이머)
 TITLE_OLD = ("<title>로보메이커스 캐드 · RoboMakers CAD</title>", "<title>로보메이커스 캐드</title>")
 TITLE_NEW = ("<title>Robofest 시뮬레이터 · RoboMakers</title>", "<title>Robofest 시뮬레이터</title>")
 MAX_FILE = 64 * 1024 * 1024  # 이보다 큰 파일은 잘못된 것으로 보고 멈춤
@@ -195,6 +196,19 @@ def cad_version(src: Path) -> str:
     return "unknown"
 
 
+VCC_TAG = '<script src="vccclass.js"></script>\n'
+
+
+def build_vcc(html: str) -> str:
+    """캐드 vcc.html → 독립판 vcc.html: 끝(</body>) 앞에 수업용 도구 스크립트(vccclass.js) 한 줄만 넣음."""
+    if VCC_TAG.strip() in html:
+        return html
+    i = html.rfind("</body>")
+    if i < 0:
+        raise Stop("vcc.html 끝(</body>)을 못 찾음")
+    return html[:i] + VCC_TAG + html[i:]
+
+
 def plan(src: Path) -> dict[str, bytes]:
     """쓸 파일 전부를 메모리에 먼저 만든다 (여기서 틀리면 아무것도 쓰지 않음)."""
     out: dict[str, bytes] = {}
@@ -217,7 +231,11 @@ def plan(src: Path) -> dict[str, bytes]:
     except UnicodeDecodeError:
         raise Stop("index.html 이 UTF-8 이 아닙니다")
     out["index.html"] = build_index(html).encode("utf-8")
-    for s in OWN_FIRST + OWN_SCRIPTS:
+    try:
+        out["vcc.html"] = build_vcc(out["vcc.html"].decode("utf-8")).encode("utf-8")
+    except UnicodeDecodeError:
+        raise Stop("vcc.html 이 UTF-8 이 아닙니다")
+    for s in OWN_FIRST + OWN_SCRIPTS + OWN_OTHER:
         if not (HERE / s).is_file():
             raise Stop(f"이 저장소에 {s} 가 없습니다")
     out["CAD_VERSION"] = (cad_version(src) + "\n").encode()

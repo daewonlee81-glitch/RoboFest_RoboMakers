@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "tests" / "_out"
 TESTS: list[tuple[str, object]] = []
-EV_MATS = {"game": ["rf27_jr", "rf27_sr"], "bs": ["bs27_tt"], "umc": [f"umc{n}_{d}" for n in range(1, 6) for d in ("jr", "sr")]}
+EV_MATS = {"game": ["rf27_jr", "rf27_sr"], "bs": ["bs27_tt", "bs27_h2h"], "umc": ["umc0_cal"] + [f"umc{n}_{d}" for n in range(1, 6) for d in ("jr", "sr")]}
 MATS = EV_MATS["game"]  # 따로 말하지 않으면 테스트는 Robofest 게임 종목으로 들어감
 # 독립판에 없어야 하는 것
 NO_GLOBALS = "__vla __bc __vlaviz __nnviz __trainModel __husky __real __overcam __othelloAI __line2 __cadx __mech __axes __backup".split()
@@ -168,6 +168,7 @@ def fake_cad(d: Path, scripts=None):
         p = d / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_text("// " + rel, encoding="utf-8")
     for sub, exts in S.COPY_DIRS.items():
         (d / sub).mkdir(parents=True, exist_ok=True); (d / sub / ("a" + exts[0])).write_text("0 x", encoding="utf-8")
+    (d / "vcc.html").write_text("<!doctype html>\n<html><body>\nvcc\n</body>\n</html>\n", encoding="utf-8")   # 독립판은 </body> 앞에 vccclass.js 를 넣음
     names = scripts if scripts is not None else [f for f in S.COPY if f.endswith(".js") and not f.startswith("vendor/")] + sorted(S.DROP_SCRIPTS)
     (d / "index.html").write_text("<!doctype html>\n<html><head>" + S.TITLE_OLD[0] + "\n" + S.TITLE_OLD[1] + "</head><body>\n"
                                   + "".join(f'<script src="{n}?v=1"></script>\n' for n in names) + "\n</html>", encoding="utf-8")
@@ -177,7 +178,7 @@ def fake_cad(d: Path, scripts=None):
 def fake_site(d: Path):
     (d / "tools").mkdir(parents=True)
     shutil.copy(ROOT / "tools" / "sync_from_cad.py", d / "tools" / "sync_from_cad.py")
-    for f in ("robofest.js", "robofest-pre.js", "bottlesumo.js"):
+    for f in ("robofest.js", "robofest-pre.js", "bottlesumo.js", "rfclass.js", "vccclass.js"):
         (d / f).write_text("// mine " + f, encoding="utf-8")
     (d / "README.md").write_text("mine", encoding="utf-8")
 
@@ -205,7 +206,7 @@ async def t_sync_safety(env):
         # 2. 정상 실행: 목록의 파일만 생기고, 내 파일은 그대로, 원본·바깥은 그대로
         r = run_sync(site, cad); check(r.returncode == 0, f"정상 실행 실패: {r.stderr}")
         made = {str(p.relative_to(site)) for p in site.rglob("*") if p.is_file()}
-        allowed = set(S.COPY) | {"index.html", "CAD_VERSION", "robofest.js", "robofest-pre.js", "bottlesumo.js", "README.md", "tools/sync_from_cad.py"} | {f"{d}/a{e[0]}" for d, e in S.COPY_DIRS.items()}
+        allowed = set(S.COPY) | {"index.html", "CAD_VERSION", "robofest.js", "robofest-pre.js", "bottlesumo.js", "rfclass.js", "vccclass.js", "README.md", "tools/sync_from_cad.py"} | {f"{d}/a{e[0]}" for d, e in S.COPY_DIRS.items()}
         check(made <= allowed, f"목록에 없는 파일이 생김: {sorted(made - allowed)}")
         check((site / "robofest.js").read_text() == "// mine robofest.js" and (site / "README.md").read_text() == "mine", "내 파일이 바뀜")
         check(tree_hash(cad) == h_cad and tree_hash(outside) == h_out, "원본 또는 바깥 폴더가 바뀜")
@@ -603,7 +604,7 @@ async def t_bs(env):
         g = await pg.evaluate("""(() => { const q = window.__umc.robot(); return { name: window.__cad.model.name, mats: window.__rfSim.mats(), mat: window.__umc.mat().key,
           sensors: (q.sensors || []).map(x => x.kind).sort(), drive: [q.left, q.right], types: [...new Set(window.__wb.ws().getAllBlocks(false).map(b => b.type))],
           py: (window.__wb.wbGenPython() || {}).code || '' }; })()""")
-        check(g["name"] == "BS Robot" and g["mat"] == "bs27_tt" and g["mats"] == ["bs27_tt"], f"보틀스모 입장: {g['name']} {g['mat']} {g['mats']}")
+        check(g["name"] == "BS Robot" and g["mat"] == "bs27_tt" and g["mats"] == EV_MATS["bs"], f"보틀스모 입장: {g['name']} {g['mat']} {g['mats']}")
         check(g["sensors"] == ["color", "color", "distance"] and all(g["drive"]), f"BS Robot 센서·바퀴: {g['sensors']} {g['drive']}")
         check({"rm_ultra_distance", "rm_color_value", "rm_forever", "rm_wait"} <= set(g["types"]), f"예제 프로그램이 없음: {g['types']}")
         check("UltrasonicSensor" in g["py"] and "ColorSensor" in g["py"], "예제의 Pybricks 코드가 만들어지지 않음")
@@ -895,6 +896,129 @@ async def t_vcc(env):
         t = await pg.evaluate("document.body.innerText.length")
         check(t > 300 and "Vcc" in await pg.title() or t > 300, "Vcc 화면이 비어 있음")
         check(not errs and not bad, f"오류: {errs[:2]} {bad[:2]}")
+    finally:
+        await ctx.close()
+
+
+H2H_SET = """async ([ops, spec, level, game]) => {
+  const s = document.querySelector('#simMat'); if (s.value !== 'bs27_h2h') { s.value = 'bs27_h2h'; s.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 1500)); }
+  window.__bs.setSpec(spec); window.__bs.newMatch(); await new Promise(r => setTimeout(r, 800)); for (let i = 1; i < game; i++) { window.__bs.nextGame(); await new Promise(r => setTimeout(r, 800)); }
+  window.__bs.setLevel(level); await new Promise(r => setTimeout(r, 1200));
+  const ws = window.__wb.ws(); ws.clear(); Blockly.serialization.workspaces.load(window.__rfGuide.program(ops.map(o => [...o, ['', '']])), ws);
+  document.querySelector('#simSpeed').value = '4'; document.querySelector('#simSpeed').dispatchEvent(new Event('change', { bubbles: true }));
+}"""
+H2H_RUN = """async ([maxSec]) => { document.querySelector('#simRun').click(); const t0 = Date.now(); let seen = false;
+  while (Date.now() - t0 < maxSec * 1000) { await new Promise(r => setTimeout(r, 300)); const run = window.__cad.ext.simRunning; if (run) seen = true; if (seen && (!run || window.__bs.h2h().end)) break; }
+  await new Promise(r => setTimeout(r, 1000));
+  return { h: window.__bs.h2h(), box: document.querySelector('#simScoreBox').innerText, seen }; }"""
+
+
+@test("bottlesumo-class-tools")
+async def t_bs_class(env):
+    """보틀스모 수업 도구: 부문 검사·제원 계산, 미는 힘·최고 속도 모형, 런 기록표, 대전 연습(상자·강한 상대·출발 방향)."""
+    pg = await env.page(event="bs")
+    try:
+        notes = []
+        # 1. 부문·제원 패널: 계산값과 검사
+        o = await pg.evaluate("""async () => { const B = window.__bs; B.clearRuns(); B.setSpec({div: 'sc', kg: 1.5, motor: 'spL', n: 2, on: true}); B.panel(); await new Promise(r => setTimeout(r, 300));
+          const a = { calc: B.calc(), ok: B.checks().every(x => x.ok), panel: document.querySelector('#bsPanel').innerText };
+          B.setSpec({div: 'jc', motor: 'ev3M', kg: 1.3}); a.jc = Object.fromEntries(B.checks().map(x => [x.k, x.ok])); B.setSpec({div: 'su', motor: 'custom', ct: 300, crpm: 300, n: 4, kg: 3}); a.su = B.checks().map(x => x.k);
+          B.panel(); a.closed = !document.querySelector('#bsPanel'); return a; }""")
+        c = o["calc"]
+        check(abs(c["motorN"] - 2 * 33.5 * 7.3 / 9 / 2.8) < 0.05 and abs(c["tractionN"] - 0.9 * 1.5 * 9.8) < 0.01 and c["by"] == "traction" and abs(c["push"] - c["tractionN"]) < 1e-6, f"제원 계산: {c}")
+        check(o["ok"] and "Senior Classic" in o["panel"] and "접지력" in o["panel"] and o["closed"], f"패널·검사: {o['panel'][:200]}")
+        check(o["jc"] == {"size": True, "mass": False, "motor": False, "sensor": True} and o["su"] == ["size", "mass"], f"부문별 검사: {o['jc']} {o['su']}")
+        notes.append("검사 ✔")
+        # 2. 모형: 힘이 모자라면 병 앞에서 멈춤 / 느린 모터는 느림 / 끄면 원래대로. 런마다 기록 1줄
+        lay = {"rob": {"x": -300, "z": 0, "d": 2}, "b": [[0, 0], [150, 0]] + BS_FAR[:3]}
+        got = {}
+        for label, spec in [("weak", {"div": "sc", "kg": 1.5, "motor": "custom", "ct": 6, "crpm": 200, "n": 2, "on": True}), ("off", {"div": "sc", "kg": 1.5, "motor": "custom", "ct": 6, "crpm": 40, "n": 2, "on": False})]:
+            await pg.evaluate(BS_SETUP, [lay, [["wait", 3], ["fwd", 1500]]])
+            await pg.evaluate("(s) => window.__bs.setSpec(s)", spec)
+            r = (await pg.evaluate(BS_RUN, [100]))["r"]
+            got[label] = dict(r, x=await pg.evaluate("window.__umc.pose().x"))
+        check(got["weak"]["bottles"] == 0 and got["weak"]["fell"] is None and got["weak"]["x"] < 0, f"힘이 모자란 로봇이 병을 밀었음: {got['weak']}")
+        check(got["off"]["bottles"] == 2, f"모형을 끄면 병 2개를 밀어야 함: {got['off']}")
+        runs = await pg.evaluate("window.__bs.runs()")
+        check(len(runs) == 2 and runs[0]["bottles"] == 0 and runs[1]["bottles"] == 2 and runs[1]["on"] is False, f"런 기록: {runs}")
+        notes.append("모형·기록 ✔")
+        # 3. 대전 연습
+        strong = {"div": "sc", "kg": 1.5, "motor": "spL", "n": 2, "on": True}
+        await pg.evaluate(H2H_SET, [[["wait", 3], ["turn", 90], ["fwd", 4000]], strong, 0, 1])
+        g = await pg.evaluate("({pose: window.__umc.pose(), opp: window.__umc.props().filter(o => o.kind === 'opp').map(o => [o.x, o.z]), mat: window.__umc.mat().key})")
+        check(g["mat"] == "bs27_h2h" and g["opp"] == [[150, 0]] and abs(g["pose"]["x"] + 150) < 1 and abs(g["pose"]["th"] - 3.14159) < 0.01, f"대전 1게임 자리(서로 오른쪽): {g}")
+        o = await pg.evaluate(H2H_RUN, [90]); h = o["h"]
+        check(o["seen"] and h["end"] and h["end"]["kind"] == "win" and h["wins"] == [1, 0] and h["moved"] >= 2.9, f"상자를 밀어내면 승리: {h}")
+        check("서로 오른쪽" in o["box"] and "승리" in o["box"], f"대전 점수판: {o['box'][:200]}")
+        await pg.evaluate(H2H_SET, [[["wait", 3], ["turn", 90], ["fwd", 4000]], dict(strong, kg=0.5), 0, 1])
+        h = (await pg.evaluate(H2H_RUN, [60]))["h"]
+        check(h["end"]["kind"] == "stop" and abs(h["opp"]["x"] - 150) < 1, f"가벼운 로봇(0.5kg)은 상자를 못 밀어야 함: {h}")
+        await pg.evaluate(H2H_SET, [[["wait", 60]], strong, 2, 3])
+        g = await pg.evaluate("window.__umc.pose().th")
+        check(abs(g + 1.5708) < 0.01, f"3게임은 등을 맞댐(서쪽을 봄): {g}")
+        h = (await pg.evaluate(H2H_RUN, [120]))["h"]
+        check(h["end"]["kind"] == "lose" and h["wins"] == [0, 1], f"가만히 있으면 강한 상대에게 밀려 패배: {h}")
+        notes.append("대전 ✔")
+        check(not pg.errors, f"오류: {pg.errors[:2]}")
+        return " · ".join(notes)
+    finally:
+        await env.close(pg)
+
+
+@test("umc-measure-and-timer")
+async def t_umc_class(env):
+    """UMC 측정 연습 경기장(정확한 로봇 · 오차 있는 로봇)과 모의 대회 타이머·런 기록."""
+    pg = await env.page(event="umc")
+    try:
+        SET = """async ([ops, err]) => { const s = document.querySelector('#simMat'); s.value = 'umc0_cal'; s.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 1500));
+          window.__rfClass.setErr(err); await new Promise(r => setTimeout(r, 1200));
+          const ws = window.__wb.ws(); ws.clear(); Blockly.serialization.workspaces.load(window.__rfGuide.program(ops.map(o => [...o, ['', '']])), ws);
+          document.querySelector('#simSpeed').value = '4'; document.querySelector('#simSpeed').dispatchEvent(new Event('change', { bubbles: true })); }"""
+        RUN = """async ([maxSec]) => { document.querySelector('#simRun').click(); const t0 = Date.now(); let seen = false;
+          while (Date.now() - t0 < maxSec * 1000) { await new Promise(r => setTimeout(r, 300)); const run = window.__cad.ext.simRunning; if (run) seen = true; if (seen && !run) break; }
+          await new Promise(r => setTimeout(r, 1000)); return { m: window.__rfClass.measure(), box: document.querySelector('#simScoreBox').innerText, mat: window.__umc.mat().key }; }"""
+        await pg.evaluate(SET, [[["fwd", 500], ["turn", 90]], {"on": False}]); o = await pg.evaluate(RUN, [60]); m = o["m"]
+        check(o["mat"] == "umc0_cal" and abs(m["fwd"] - 500) < 0.5 and abs(m["turn"] - 90) < 0.2 and abs(m["wall"] - 500) < 0.5, f"오차 없는 로봇: {m}")
+        check("500.0 mm" in o["box"] and "90.0°" in o["box"], f"측정 점수판: {o['box'][:200]}")
+        await pg.evaluate(SET, [[["fwd", 500]], {"on": True, "ed": -0.02, "et": 0.04, "cv": 1.0, "show": False}]); m = (await pg.evaluate(RUN, [60]))["m"]
+        check(abs(m["fwd"] - 490) < 1.5 and 0.5 < m["side"] < 5 and 0.2 < m["turn"] < 0.8, f"오차 있는 로봇의 직진(거리 ×0.98, 오른쪽으로 휨): {m}")
+        await pg.evaluate(SET, [[["turn", 90]] * 4, {"on": True, "ed": -0.02, "et": 0.04, "cv": 1.0}]); m = (await pg.evaluate(RUN, [60]))["m"]
+        check(abs(m["turn"] - 374.4) < 1.5, f"오차 있는 로봇의 회전(×1.04): {m}")
+        t = await pg.evaluate("""async () => { const C = window.__rfClass.mock, b = document.querySelector('#rfMockBtn'); const vis = !b.hidden; b.click(); await new Promise(r => setTimeout(r, 300));
+          C.set({ min: 1, left: 0, fired: {}, runs: [], running: false }); document.querySelector('#rfMock [data-a=start]').click(); await new Promise(r => setTimeout(r, 1200)); const run = C.state();
+          C.set({ end: Date.now() + 1200 }); await new Promise(r => setTimeout(r, 2400)); const done = C.state(), toast = (document.querySelector('#rfToast') || {}).textContent || '';
+          const s = document.querySelector('#simMat'); s.value = 'umc3_jr'; s.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 1800));
+          document.querySelector('#rfMock [data-r=note]').value = 'A팀'; document.querySelector('#rfMock [data-a=log]').click(); await new Promise(r => setTimeout(r, 300));
+          return { vis, running: run.running, left: run.leftMs, done: done.running, end: !!done.fired.end, toast, runs: C.state().runs }; }""")
+        check(t["vis"] and t["running"] and 55000 < t["left"] <= 60000, f"타이머 시작: {t}")
+        check(t["done"] is False and t["end"] and "작업 시간이 끝났습니다" in t["toast"], f"타이머 끝 알림: {t}")
+        check(len(t["runs"]) == 1 and t["runs"][0]["note"] == "A팀" and "컵 밀기" in t["runs"][0]["field"] and "0 / 60" in t["runs"][0]["score"], f"공식 런 기록: {t['runs']}")
+        check(not pg.errors, f"오류: {pg.errors[:2]}")
+        return f"직진 {m['turn']:.1f}° · 타이머 ✔"
+    finally:
+        await env.close(pg)
+
+
+@test("vcc-compare-table")
+async def t_vcc_class(env):
+    """VCC 수업 도구: 종목 선택 링크, 안내 문구, 성능 비교표에 방금 실행을 적기."""
+    ctx = await env.browser.new_context(viewport={"width": 1500, "height": 950}, locale="ko-KR")
+    pg = await ctx.new_page(); errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    try:
+        await pg.goto(env.base + "/vcc.html"); await pg.wait_for_timeout(2500)
+        o = await pg.evaluate("""async () => { const $ = id => document.getElementById(id); const a = { home: ($('vcHome') || {}).textContent, href: ($('vcHome') || {}).getAttribute && $('vcHome').getAttribute('href'), notice: ($('vcNotice') || {}).textContent || '', add0: $('vcAdd').disabled };
+          window.__vccClass.clear(); $('nSlides').value = 3; $('speed').value = '4'; $('speed').dispatchEvent(new Event('change', {bubbles: true}));
+          $('vcName').value = '노트북 CPU + 내장'; $('vcName').dispatchEvent(new Event('input', {bubbles: true}));
+          $('startBtn').click(); for (let i = 0; i < 80 && !window.__vcc.last; i++) await new Promise(r => setTimeout(r, 300)); await new Promise(r => setTimeout(r, 1000));
+          a.total = window.__vcc.last.total + ' / ' + window.__vcc.last.max; a.add1 = $('vcAdd').disabled; $('vcAdd').click(); await new Promise(r => setTimeout(r, 200)); a.rows = window.__vccClass.rows(); a.table = $('vcTable').innerText; return a; }""")
+        check(o["home"] and "종목 선택" in o["home"] and o["href"] == "./" and "robot-league@naver.com" in o["notice"] and "SSMaker" in o["notice"], f"링크·안내: {o['home']} {o['notice'][:80]}")
+        check(o["add0"] is True and o["add1"] is False, "➕ 단추는 한 번 돌린 뒤에 켜져야 함")
+        r = o["rows"]
+        check(len(r) == 1 and r[0]["name"] == "노트북 CPU + 내장" and r[0]["l1"] == o["total"] and r[0]["l2"] is None and r[0]["first"] and "시뮬레이션 카메라" in r[0]["cam"], f"비교표 줄: {r}")
+        check("노트북 CPU + 내장" in o["table"], "비교표에 줄이 보이지 않음")
+        check(not errs, f"오류: {errs[:2]}")
+        return f"L1 {o['total']} · 첫 출력 {r[0]['first']}"
     finally:
         await ctx.close()
 
