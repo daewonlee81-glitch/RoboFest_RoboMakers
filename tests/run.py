@@ -944,11 +944,16 @@ async def t_bs_class(env):
         notes.append("모형·기록 ✔")
         # 3. 대전 연습
         strong = {"div": "sc", "kg": 1.5, "motor": "spL", "n": 2, "on": True}
-        await pg.evaluate(H2H_SET, [[["wait", 3], ["turn", 90], ["fwd", 4000]], strong, 0, 1])
+        await pg.evaluate(H2H_SET, [[["wait", 3], ["turn", 90], ["fwd", 2120]], strong, 0, 1])   # 상자가 떨어진 뒤 테이블 위에서 멈추는 거리
         g = await pg.evaluate("({pose: window.__umc.pose(), opp: window.__umc.props().filter(o => o.kind === 'opp').map(o => [o.x, o.z]), mat: window.__umc.mat().key})")
         check(g["mat"] == "bs27_h2h" and g["opp"] == [[150, 0]] and abs(g["pose"]["x"] + 150) < 1 and abs(g["pose"]["th"] - 3.14159) < 0.01, f"대전 1게임 자리(서로 오른쪽): {g}")
         o = await pg.evaluate(H2H_RUN, [90]); h = o["h"]
-        check(o["seen"] and h["end"] and h["end"]["kind"] == "win" and h["wins"] == [1, 0] and h["moved"] >= 2.9, f"상자를 밀어내면 승리: {h}")
+        check(o["seen"] and h["end"] and h["end"]["kind"] == "win" and h["wins"] == [1, 0] and h["moved"] >= 2.9 and h["oppOut"] is not None, f"상자를 밀어내고 3초 남으면 승리: {h}")
+        fx = await pg.evaluate("""async () => { await new Promise(r => setTimeout(r, 1500)); const o = window.__umc.props().find(o => o.kind === 'opp'); return { fallen: o.fallen, y: o.mesh.position.y, x: o.mesh.position.x }; }""")
+        check(fx["fallen"] and abs(fx["y"] - (90 - 127.5)) < 1 and fx["x"] > 910 + 60, f"떨어진 상대는 바닥(12.75cm 아래)에 옆으로 누워야 함: {fx}")
+        await pg.evaluate(H2H_SET, [[["wait", 3], ["turn", 90], ["fwd", 4000]], strong, 0, 1])
+        h = (await pg.evaluate(H2H_RUN, [90]))["h"]
+        check(h["end"]["kind"] == "tie" and h["wins"] == [0, 0], f"상자를 밀어낸 뒤 3초 안에 따라 떨어지면 동점: {h}")
         check("서로 오른쪽" in o["box"] and "승리" in o["box"], f"대전 점수판: {o['box'][:200]}")
         await pg.evaluate(H2H_SET, [[["wait", 3], ["turn", 90], ["fwd", 4000]], dict(strong, kg=0.5), 0, 1])
         h = (await pg.evaluate(H2H_RUN, [60]))["h"]
@@ -961,6 +966,43 @@ async def t_bs_class(env):
         notes.append("대전 ✔")
         check(not pg.errors, f"오류: {pg.errors[:2]}")
         return " · ".join(notes)
+    finally:
+        await env.close(pg)
+
+
+@test("bottlesumo-drop")
+async def t_bs_drop(env):
+    """보틀스모 단차: 테이블 윗면이 바닥보다 12.75cm 높고(상판 4.5cm + 받침, 어두운 바닥), 떨어진 병은 바닥에 눕고 로봇은 뒤집혀 바닥에 놓임."""
+    pg = await env.page(event="bs")
+    try:
+        lay = {"rob": {"x": 300, "z": 0, "d": 2}, "b": [[600, 0], [0, 200], [-300, -200], [-600, 100], [-700, -250]]}
+        await pg.evaluate(BS_SETUP, [lay, [["wait", 3], ["fwd", 1500]]])
+        await pg.evaluate("window.__bs.setSpec({div: 'sc', kg: 1.5, motor: 'spL', n: 2, on: true})")
+        await pg.wait_for_timeout(1500)
+        g = await pg.evaluate("""() => { const U = window.__umc, r = U.robot().root; let sc = r; while (sc.parent) sc = sc.parent; const out = [];
+          sc.traverse(c => { if (c.isMesh && c.geometry && (c.geometry.type === 'ExtrudeGeometry' || (c.geometry.type === 'BoxGeometry' && c.position.y < -100))) out.push({ t: c.geometry.type, y: c.position.y, h: c.geometry.type === 'ExtrudeGeometry' ? c.scale.z * (U.mat().raise - 0.5) : 0, col: c.material.color.getHexString(), sup: !!c.userData.bsSup }); });
+          return { raise: U.mat().raise, m: out }; }""")
+        slab = [m for m in g["m"] if m["t"] == "ExtrudeGeometry" and not m["sup"]]; sup = [m for m in g["m"] if m["sup"]]; floor = [m for m in g["m"] if m["t"] == "BoxGeometry"]
+        check(g["raise"] == 127.5, f"테이블 높이: {g['raise']}")
+        check(len(slab) == 1 and abs(slab[0]["y"] + 45) < 0.01 and abs(slab[0]["h"] - 44.5) < 0.01, f"상판(두께 4.5cm): {slab}")
+        check(len(sup) == 3 and all(abs(m["y"] + 127.5) < 0.01 and abs(m["h"] - 82.5) < 0.01 for m in sup), f"받침 3개: {sup}")
+        check(len(floor) == 1 and floor[0]["col"] == "2a2c31" and floor[0]["y"] < -127.5, f"어두운 바닥: {floor}")
+        r = (await pg.evaluate(BS_RUN, [60]))["r"]
+        check(r["bottles"] == 1 and r["end"]["kind"] == "fell", f"병 1개를 밀고 로봇도 떨어져야 함: {r}")
+        await pg.wait_for_timeout(2500)
+        v = await pg.evaluate("""() => { const U = window.__umc, r = U.robot().root, b = U.props().find(o => o.fallen); return { root: [r.position.x, r.position.y, r.position.z], q: [r.quaternion.x, r.quaternion.y, r.quaternion.z, r.quaternion.w], top: r.userData.bsTop,
+          b: [b.mesh.position.x, b.mesh.position.y, b.mesh.position.z], bq: [b.mesh.quaternion.x, b.mesh.quaternion.y, b.mesh.quaternion.z, b.mesh.quaternion.w], up: U.props().filter(o => !o.fallen).map(o => o.mesh.position.y) }; }""")
+        check(abs(v["b"][1] - (54 - 127.5)) < 0.5 and v["b"][0] > 910 + 150 and abs(abs(v["bq"][2]) - 0.7071) < 0.01 and abs(v["bq"][3] - 0.7071) < 0.01, f"떨어진 병은 가장자리 밖 바닥에 누워야 함: {v['b']} {v['bq']}")
+        check(20 < v["top"] < 450 and abs(v["root"][1] - (v["top"] - 127.5)) < 0.5 and v["root"][0] > 910 + 60 and abs(v["q"][3]) < 0.02, f"떨어진 로봇은 뒤집혀 바닥에 놓여야 함: {v['root']} {v['q']} 높이 {v['top']}")
+        check(abs(v["root"][2] - v["b"][2]) > 150, f"떨어진 로봇과 병이 겹치지 않아야 함: 로봇 z {v['root'][2]} · 병 z {v['b'][2]}")
+        check(all(abs(y - 155) < 0.5 for y in v["up"]) and len(v["up"]) == 4, f"테이블 위의 병은 그대로: {v['up']}")
+        # 다시 실행하면 제자리로
+        await pg.evaluate("document.querySelector('#simStop') && document.querySelector('#simStop').click()")
+        await pg.evaluate(BS_SETUP, [lay, [["wait", 1]]]); await pg.wait_for_timeout(1500)
+        back = await pg.evaluate("(() => { const r = window.__umc.robot().root; return [r.position.y, r.quaternion.x, r.quaternion.z, window.__umc.props().filter(o => o.fallen).length]; })()")
+        check(abs(back[0]) < 0.01 and abs(back[1]) < 1e-6 and abs(back[2]) < 1e-6 and back[3] == 0, f"새 배치에서는 로봇이 테이블 위에 똑바로: {back}")
+        check(not pg.errors, f"오류: {pg.errors[:2]}")
+        return f"단차 12.75cm · 로봇 높이 {v['top']:.0f}mm"
     finally:
         await env.close(pg)
 

@@ -27,7 +27,7 @@
     "One robot pushes 5 bottles off the table; the time is measured (2 minutes at most, to 1/100 s).": ["ロボット1台がボトル5本をテーブルの外へ押し出す時間を計ります(最大2分、1/100秒まで)。", "一台机器人把5个瓶子推出桌面并计时(最长2分钟，精确到1/100秒)。", "Un robot empuja 5 botellas fuera de la mesa y se mide el tiempo (2 minutos como máximo, hasta 1/100 s)."],
     "Bottles: 2-litre bottles wrapped in red paper with 1 kg of sand. Their places are announced after impound and are the same for every team.": ["ボトル: 赤い紙を巻いた2リットルボトル、砂1kg。位置はロボット預かりの後に発表され、全チーム同じです。", "瓶子：包着红纸的2升瓶，装1kg沙子。位置在机器人封存后公布，所有队伍相同。", "Botellas: botellas de 2 litros envueltas en papel rojo con 1 kg de arena. Su posición se anuncia después del depósito de los robots y es la misma para todos los equipos."],
     "The judge announces the robot place and direction, the same for all Time Trials of the event.": ["ロボットの位置と向きは審判が発表し、その大会のすべてのタイムトライアルで同じです。", "机器人的位置和方向由裁判公布，在该赛事的所有计时赛中相同。", "El juez anuncia la posición y la orientación del robot, iguales en todas las contrarreloj del evento."],
-    "Table: about 75 × 182 cm, light colour, dark floor. Exact size, colour, brightness and edge shape are unknown until the day.": ["テーブル: 約75 × 182 cm、明るい色、床は暗い色。正確なサイズ・色・明るさ・角の形は当日発表。", "桌子：约75 × 182 cm，浅色，地面为深色。准确的尺寸、颜色、亮度和边角形状当天公布。", "Mesa: unos 75 × 182 cm, color claro, suelo oscuro. El tamaño, el color, el brillo y la forma del borde exactos se conocen el día de la competición."],
+    "Table: about 75 × 182 cm and 4.5 cm thick, light colour; its top is about 12.75 cm above a dark floor, so bottles and robots fall off the edge. Exact size, colour, brightness and edge shape are unknown until the day.": ["テーブル: 約75 × 182 cm、厚さ約4.5 cm、明るい色。天板は暗い床より約12.75 cm高く、ボトルもロボットも端から落ちます。正確なサイズ・色・明るさ・角の形は当日発表。", "桌子：约75 × 182 cm，厚约4.5 cm，浅色；桌面比深色地面高约12.75 cm，瓶子和机器人都会从边缘掉下去。准确的尺寸、颜色、亮度和边角形状当天公布。", "Mesa: unos 75 × 182 cm y 4,5 cm de grosor, color claro; su superficie está unos 12,75 cm sobre un suelo oscuro, así que botellas y robots caen por el borde. El tamaño, el color, el brillo y la forma del borde exactos se conocen el día de la competición."],
     "Start": ["スタート", "出发", "Salida"],
     "After the start button the robot must not move for 3 seconds (Start Task).": ["スタートボタンを押してから3秒間は動いてはいけません(スタート課題)。", "按下开始按钮后3秒内不得移动(出发任务)。", "Tras pulsar el botón de inicio, el robot no debe moverse durante 3 segundos (tarea de salida)."],
     "All values are pre-programmed. Only one button press on the table.": ["値はすべて事前にプログラムに入れておきます。テーブルの上ではスタートボタンを1回押すだけです。", "所有数值都要事先写进程序。在桌面上只能按一次开始按钮。", "Todos los valores se programan de antemano. Sobre la mesa solo se pulsa un botón para empezar."],
@@ -88,6 +88,91 @@
   const lay = () => LAY || (LAY = gen());
   const thOf = d => Math.PI - d * Math.PI / 4;              // d: 0 = 북 … 2 = 동 … 4 = 남 (app 의 th: π = 북, π/2 = 동, 0 = 남)
 
+  // ───── 단차 — 테이블 윗면은 어두운 바닥보다 약 12.75cm 높음 (규정 4: 다리를 접은 테이블을 포장 테이프 롤 3개 위에 올림, 테이블 두께 약 4.5cm) ─────
+  //   엔진은 raise 만큼 솟은 덩어리를 그리고, 떨어진 병·로봇을 그 자리에서 똑바로 선 채 바닥 높이로만 내립니다.
+  //   여기서는 그리기 직전(scene.onBeforeRender)에 ① 덩어리를 4.5cm 두께의 상판 + 받침 3개로 바꾸고 바닥을 어둡게 하고,
+  //   ② 떨어진 병은 가장자리 너머로 넘어져 바닥에 눕고, ③ 떨어진 로봇은 가장자리에서 앞으로 고꾸라져 뒤집힌 채 바닥에 놓이게 합니다 (보이는 모습만 — 판정은 그대로).
+  const DROP = 127.5, SLAB = 45;
+  const FX = { scene: null, mn: null, sup: [], robot: null };
+  const edgeN = (x, z) => (Math.abs(x) - W / 2 > Math.abs(z) - H / 2 ? { x: Math.sign(x) || 1, z: 0 } : { x: 0, z: Math.sign(z) || 1 });   // 넘어간 가장자리의 바깥 방향
+  // 로봇 바닥(네모)의 가운데가 테이블 밖이면 떨어진 것 — 엔진은 바퀴 축 가운데만 보고, 그것도 스스로 움직일 때만 봄 (밀려서 나간 경우는 모름)
+  const offTable = p => {
+    if (Math.abs(p.x) > W / 2 || Math.abs(p.z) > H / 2) return true;
+    try { const h = U.robot().half, lx = (h.x0 + h.x1) / 2, lz = (h.z0 + h.z1) / 2, c = Math.cos(p.th), sn = Math.sin(p.th), x = p.x + lx * c + lz * sn, z = p.z - lx * sn + lz * c; return Math.abs(x) > W / 2 || Math.abs(z) > H / 2; } catch (e) { return false; }
+  };
+  // 물체의 자세 = (가장자리와 나란한 축으로 phi 만큼 바깥쪽으로 넘어짐) × (제자리 방향 th)
+  const setTilt = (obj, n, phi, th) => { const s = Math.sin(phi / 2), c = Math.cos(phi / 2), ax = n.z * s, az = -n.x * s, sy = Math.sin(th / 2), cy = Math.cos(th / 2); obj.quaternion.set(ax * cy - az * sy, c * sy, az * cy + ax * sy, c * cy); };
+  function robotTop(root) {                                      // 로봇 높이 (뒤집혀 놓일 때 바닥에서 얼마나 올라오는지) — 똑바로 서 있을 때 한 번 잼
+    if (root.userData.bsTop) return root.userData.bsTop;
+    let top = 0; const y0 = root.matrixWorld.elements[13];
+    root.traverse(o => { const g = o.isMesh && o.geometry; if (!g) return; if (!g.boundingBox) g.computeBoundingBox(); const b = g.boundingBox, e = o.matrixWorld.elements;
+      for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) top = Math.max(top, e[1] * x + e[5] * y + e[9] * z + e[13] - y0); });
+    return (root.userData.bsTop = top > 20 && top < 450 ? top : 120);
+  }
+  // 떨어져 놓일 자리: 가장자리에서 d 만큼 바깥. 먼저 떨어진 병·로봇과 겹치면 가장자리를 따라 옆으로 비켜 놓음 (길쭉한 것은 선분 + 반지름으로 근사)
+  const landed = except => { const a = []; for (const o of U.props()) if (o._bsF && o._bsF !== except) a.push(o._bsF.cap); if (FX.robot && FX.robot !== except) a.push(FX.robot.cap); return a.filter(Boolean); };
+  const capGap = (a, b) => { let m = 1e9; for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) m = Math.min(m, Math.hypot(a.x0 + (a.x1 - a.x0) * i / 4 - b.x0 - (b.x1 - b.x0) * j / 4, a.z0 + (a.z1 - a.z0) * i / 4 - b.z0 - (b.z1 - b.z0) * j / 4)); return m - a.r - b.r; };
+  function landing(x, z, n, d, half, rad, except) {
+    const others = landed(except); let first = null;
+    for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8]) {
+      const cx = x + n.x * d - n.z * k * 60, cz = z + n.z * d + n.x * k * 60, cap = { x0: cx - n.x * half, z0: cz - n.z * half, x1: cx + n.x * half, z1: cz + n.z * half, r: rad }, spot = { x: cx, z: cz, cap };
+      if (!first) first = spot;
+      if (others.every(o => capGap(cap, o) > 15)) return spot;
+    }
+    return first;
+  }
+  function dressTable(mine) {
+    const drop = () => { for (const m of FX.sup) { try { if (m.parent) m.parent.remove(m); m.material.dispose(); } catch (e) { } } FX.sup = []; };
+    if (!mine) { if (FX.sup.length) drop(); return; }
+    const isSide = c => c.isMesh && c.geometry && c.geometry.type === 'ExtrudeGeometry' && !c.userData.bsSup;
+    if (!FX.mn || !FX.mn.children.some(isSide)) { FX.mn = null; FX.scene.traverse(c => { if (!FX.mn && isSide(c) && c.parent) FX.mn = c.parent; }); if (!FX.mn) return; }
+    const side = FX.mn.children.find(isSide);
+    if (side && !side.userData.bsDone) {
+      drop();
+      const full = DROP - 0.5;
+      for (const x of [-600, 0, 600]) {                          // 받침 (테이프 롤 3개 대신 네모 받침 3개)
+        const m = side.clone(); m.material = side.material.clone(); m.material.color.setHex(0xb08d57); m.userData = { bsSup: true };
+        m.scale.set(120 / W, 120 / H, (DROP - SLAB) / full); m.position.set(x, -DROP, 0); FX.mn.add(m); FX.sup.push(m);
+      }
+      side.scale.z = (SLAB - 0.5) / full; side.position.y = -SLAB; side.userData.bsDone = true;     // 상판만 남김
+    }
+    const floor = FX.mn.children.find(c => c.isMesh && c.geometry && c.geometry.type === 'BoxGeometry' && c.position.y < -DROP && !c.userData.bsDone);
+    if (floor) { floor.material.color.setHex(0x2a2c31); floor.userData.bsDone = true; }             // 어두운 바닥
+  }
+  function fx() {
+    const m = U.mat && U.mat(), mine = !!(m && m.bs), now = performance.now();
+    dressTable(mine);
+    if (!mine) { FX.robot = null; return; }
+    const R = U.robot(), root = R && R.root, q = U.sim(), p = U.pose(), ease = s => (1 - Math.cos(Math.PI * s)) / 2, out = s => 1 - (1 - s) * (1 - s);
+    if (root && q && q.fell) {
+      if (!FX.robot) {
+        const n = edgeN(p.x, p.z); let far = 100;
+        try { const h = R.half, c = Math.cos(p.th), sn = Math.sin(p.th); far = Math.max(...[[h.x0, h.z0], [h.x0, h.z1], [h.x1, h.z0], [h.x1, h.z1]].map(([lx, lz]) => (lx * c + lz * sn) * n.x + (-lx * sn + lz * c) * n.z)); } catch (e) { }
+        let rad = 100; try { const h = R.half; rad = Math.max(h.x1 - h.x0, h.z1 - h.z0) / 2; } catch (e) { }
+        FX.robot = { t0: now, x: p.x, z: p.z, th: p.th, n, top: robotTop(root) };
+        Object.assign(FX.robot, { to: landing(p.x, p.z, n, Math.max(40, far) + 40, 0, rad, FX.robot) }); FX.robot.cap = FX.robot.to.cap;
+      }
+      const f = FX.robot, s = Math.min(1, (now - f.t0) / 900), k = out(s);
+      root.position.set(f.x + (f.to.x - f.x) * k, (f.top - DROP) * s * s, f.z + (f.to.z - f.z) * k); setTilt(root, f.n, Math.PI * ease(s), f.th); root.updateMatrixWorld(true);
+    } else FX.robot = null;
+    for (const o of U.props()) {
+      if (!o.mesh) continue;
+      if (!o.fallen) { o._bsF = null; continue; }
+      const rad = o.shape === 'box' ? Math.max(o.w, o.d) / 2 : (o.r || 50), hh = (o.hgt || 100) / 2, y0 = o.y0 || 0;
+      if (!o._bsF) { o._bsF = { t0: now, x: o.x, z: o.z, th: o.th || 0, n: edgeN(o.x, o.z) }; o._bsF.to = landing(o.x, o.z, o._bsF.n, hh + 30, Math.max(0, hh - rad), rad, o._bsF); o._bsF.cap = o._bsF.to.cap; }
+      const f = o._bsF, s = Math.min(1, (now - f.t0) / 700), k = out(s);
+      o.mesh.position.set(f.x + (f.to.x - f.x) * k, y0 + (rad - DROP - y0) * s * s, f.z + (f.to.z - f.z) * k); setTilt(o.mesh, f.n, Math.PI / 2 * ease(s), f.th); o.mesh.updateMatrixWorld(true);
+    }
+  }
+  function fxInit() {
+    try {
+      let sc = U.robot().root; while (sc && sc.parent) sc = sc.parent;
+      if (!sc || !sc.isScene || sc === FX.scene) return;
+      FX.scene = sc; FX.mn = null; const old = sc.onBeforeRender;
+      sc.onBeforeRender = function () { try { if (old) old.apply(this, arguments); } catch (e) { } try { fx(); } catch (e) { } };
+    } catch (e) { }
+  }
+
   // ───── 부문 · 제원 (수업용 간단 모형) ─────
   //   규정(BottleSumo 2027 V2)의 부문 제한으로 로봇을 검사하고, 무게·모터로 "미는 힘"과 "최고 속도"를 계산해 간단 모드의 움직임에 반영합니다.
   //   · 모터 한계 = 주행 모터 수 × 정지 토크 × (전압 ÷ 9 V) ÷ 바퀴 반지름      · 접지력 한계 = 마찰계수 0.9 × 무게 × 9.8
@@ -123,6 +208,8 @@
     "You lose — your robot fell off the table.": ["負け — ロボットがテーブルから落ちました。", "失败 — 机器人掉出桌面。", "Pierdes: tu robot cayó de la mesa."],
     "Two minutes are up — no winner (replay).": ["2分経過 — 勝者なし (再試合)。", "2分钟到 — 无胜者 (重赛)。", "Dos minutos: sin ganador (se repite)."],
     "The program ended — press ▶ to try again.": ["プログラムが終了しました — ▶ でもう一度。", "程序结束 — 按 ▶ 重试。", "El programa terminó: pulsa ▶ para repetir."],
+    "Tie — your robot also fell within 3 s of the opponent (replay).": ["引き分け — 相手が落ちてから3秒以内に自分のロボットも落ちました (再試合)。", "平局 — 对手掉落后3秒内我方机器人也掉落 (重赛)。", "Empate: tu robot también cayó en los 3 s siguientes (se repite)."],
+    "The opponent is off — stay on the table for 3 s to win.": ["相手が落ちました — 3秒間テーブルに残れば勝ちです。", "对手已掉落 — 在桌面上再停留3秒即获胜。", "El rival cayó: quédate 3 s en la mesa para ganar."],
     "Next game": ["次のゲーム", "下一局", "Siguiente juego"], "New match": ["新しいマッチ", "新比赛", "Nuevo duelo"], "Match won!": ["マッチ勝利！", "赢得比赛！", "¡Duelo ganado!"], "Match lost.": ["マッチ負け。", "输掉比赛。", "Duelo perdido."],
     "Opponent push {0} N · my push {1} N": ["相手の押す力 {0} N · 自分の押す力 {1} N", "对手推力 {0} N · 我方推力 {1} N", "Empuje rival {0} N · mi empuje {1} N"],
     "Simulator: a simplified force model, not the real physics. Real games are decided on the real table.": ["シミュレーター: 簡易な力のモデルで、実際の物理ではありません。", "模拟器：简化的力模型，不是真实物理。", "Simulador: modelo de fuerzas simplificado, no la física real."],
@@ -257,10 +344,11 @@
   const isH2H = () => { const m = U.mat && U.mat(); return !!(m && m.key === KEY2); };
   const oppForce = () => MU * DIVS[SP.div][1] * 9.8 * LEVELS[MT.level][3];
   let HS = null;
-  const fresh2 = () => ({ t: -1, started: false, t0: 0, el: 0, p0: null, moved: null, end: null, o: null, pv: null, frozen: null });
+  const fresh2 = () => ({ t: -1, started: false, t0: 0, el: 0, p0: null, moved: null, end: null, o: null, pv: null, frozen: null, oppOut: null });
   const oppProp = () => U.props().find(o => o.kind === 'opp');
   function track2() {
     const t = U.time(), p = U.pose(), q = U.sim(), o = oppProp();
+    fxInit();
     if (!HS || t < HS.t - 1e-6) HS = fresh2();
     const running = !!(q && q.running && !q.running.stopped);
     if (running && HS.end && HS.end.kind === 'stop') HS = fresh2();
@@ -277,7 +365,7 @@
     const dx = p.x - pv.x, dz = p.z - pv.z, dist = Math.hypot(dx, dz);
     // 상대: 3초 뒤 내 쪽으로 돌아서 전진 (가장자리 앞에서는 멈춤)
     let odx = 0, odz = 0;
-    if (el >= DELAY && lv[2] > 0 && dt > 0) {
+    if (HS.oppOut == null && el >= DELAY && lv[2] > 0 && dt > 0) {
       const want = Math.atan2(p.x - O.x, p.z - O.z);                 // th: 0 = 남(+z), π/2 = 동(+x)
       let dth = want - O.th; while (dth > Math.PI) dth -= 2 * Math.PI; while (dth < -Math.PI) dth += 2 * Math.PI;
       const turn = 2.2 * dt; O.th += Math.max(-turn, Math.min(turn, dth));
@@ -289,7 +377,7 @@
     // 맞닿음: 원 두 개로 근사 (내 로봇 반지름 = 바닥 크기에서)
     let rr = 100; try { const h = U.robot().half; rr = Math.max(60, Math.hypot(h.x1 - h.x0, h.z1 - h.z0) / 2 * 0.8); } catch (e) { }
     let nx = O.x - p.x, nz = O.z - p.z, gap = Math.hypot(nx, nz);
-    if (gap < rr + OPP.r) {
+    if (HS.oppOut == null && gap < rr + OPP.r) {
       if (gap < 1e-6) { nx = 1; nz = 0; gap = 1; } nx /= gap; nz /= gap;
       const un = dx * nx + dz * nz, on = -(odx * nx + odz * nz);      // 서로를 향해 움직인 거리
       const me = un > 0.05 * Math.max(dist, 1e-6) && dist > 1e-6 ? (SP.on ? c.push : 1e9) : 0, op = on > 1e-6 ? oppForce() : 0;
@@ -309,12 +397,15 @@
     put();
     HS.pv = { t, x: p.x, z: p.z };
     // 끝: 상대가 테이블 밖 / 내 로봇이 떨어짐 / 2분 / 프로그램 끝
-    const oppOut = Math.abs(O.x) > W / 2 || Math.abs(O.z) > H / 2;
-    if ((q && q.fell) || Math.abs(p.x) > W / 2 || Math.abs(p.z) > H / 2) HS.end = { kind: 'lose', time: el };   // 밀려서 나간 경우는 엔진이 알려 주지 않으므로 가운데 좌표로도 확인
-    else if (oppOut) HS.end = { kind: 'win', time: el };
+    // 규정 9: 밀려 떨어지면 패배. 상대가 떨어진 뒤에도 3초 동안 테이블 위에 남아야 승리 — 그 3초 안에 나도 떨어지면 동점(재경기).
+    if (HS.oppOut == null && (Math.abs(O.x) > W / 2 || Math.abs(O.z) > H / 2)) HS.oppOut = el;
+    const meOut = !!(q && q.fell) || offTable(p);
+    if (meOut && q) q.fell = true;                                  // 밀려서 나간 경우는 엔진이 알려 주지 않음 → 여기서 표시 (떨어지는 모습도 이것으로 시작)
+    if (meOut) HS.end = HS.oppOut != null ? { kind: 'tie', time: el } : { kind: 'lose', time: el };
+    else if (HS.oppOut != null) { if (el >= HS.oppOut + DELAY || !running) HS.end = { kind: 'win', time: HS.oppOut }; }
     else if (el >= LIMIT) HS.end = { kind: 'draw', time: LIMIT };
     else if (!running) HS.end = { kind: 'stop', time: el };
-    if (HS.end && (HS.end.kind === 'win' || HS.end.kind === 'lose')) { MT.wins[HS.end.kind === 'win' ? 0 : 1]++; saveH(); try { const stop = document.querySelector('#simStop'); if (running && stop) stop.click(); } catch (e) { } }
+    if (HS.end && HS.end.kind !== 'stop' && HS.end.kind !== 'draw') { if (HS.end.kind !== 'tie') { MT.wins[HS.end.kind === 'win' ? 0 : 1]++; saveH(); } try { const stop = document.querySelector('#simStop'); if (running && stop) stop.click(); } catch (e) { } }
   }
   const redraw2 = () => {
     if (!isH2H() || !sel || typeof sel.onchange !== 'function') return;
@@ -337,7 +428,9 @@
       const col = v => v === true ? '#12805c' : v === false ? '#d22323' : '#8a94a3';
       let state = '';
       if (HS.end) state = HS.end.kind === 'win' ? L('승리 — 상대가 테이블 밖으로 떨어졌습니다.', 'You win — the opponent is off the table.') : HS.end.kind === 'lose' ? L('패배 — 내 로봇이 테이블에서 떨어졌습니다.', 'You lose — your robot fell off the table.')
+        : HS.end.kind === 'tie' ? L('동점 — 상대가 떨어진 뒤 3초 안에 내 로봇도 떨어졌습니다 (재경기).', 'Tie — your robot also fell within 3 s of the opponent (replay).')
         : HS.end.kind === 'draw' ? L('2분이 지났습니다 — 승자 없음 (재경기).', 'Two minutes are up — no winner (replay).') : L('프로그램이 끝났습니다 — ▶ 로 다시 해 보세요.', 'The program ended — press ▶ to try again.');
+      else if (HS.oppOut != null) state = L('상대가 떨어졌습니다 — 3초 동안 테이블 위에 남아야 승리합니다.', 'The opponent is off — stay on the table for 3 s to win.');
       if (over) state += ' ' + (MT.wins[0] >= 2 ? L('매치 승리!', 'Match won!') : L('매치 패배.', 'Match lost.'));
       return `<div style="display:block;line-height:1.45;max-width:520px"><b>${esc(U.T(LABEL2))}</b>${b2}<br>` +
         `<span style="font-weight:400">${esc(L('대전 연습 — 상대를 테이블 밖으로 밀어내기 (2분, 3게임 중 2승)', 'Head-to-head practice — push the opponent off the table (2 min, best of 3)'))}</span><br>` +
@@ -350,7 +443,7 @@
     } catch (e) { return ''; }
   }
   const mat2 = {
-    key: KEY2, label: LABEL2, bs: true, w: W, h: H, raise: 45, side: 0x8d8f94, max: 2,
+    key: KEY2, label: LABEL2, bs: true, w: W, h: H, raise: DROP, side: 0x8d8f94, max: 2,
     get start() { return { x: -150, z: 0, th: STARTS[(MT.game - 1) % 3][0] }; },
     task: () => L('상대 로봇을 테이블 밖으로 밀어내기', 'Push the opponent off the table'),
     draw(c) { c.fillStyle = '#e9e6dc'; c.fillRect(0, 0, W, H); },
@@ -364,6 +457,7 @@
   const isMine = () => { const m = U.mat && U.mat(); return !!(m && m.key === KEY); };
   function track() {
     const t = U.time(), p = U.pose(), q = U.sim();
+    fxInit();
     if (!S || t < S.t - 1e-6) S = fresh();
     const running = !!(q && q.running && !q.running.stopped);
     if (running && S.end && S.end.byStop) S = fresh();            // 끝난 뒤 다시 ▶ = 새 런
@@ -376,6 +470,7 @@
     model(t, p);                                                  // 부문·제원 모형 (모터 최고 속도, 병을 미는 힘)
     if (S.moved == null && (Math.hypot(p.x - S.p0.x, p.z - S.p0.z) > 2 || Math.abs(p.th - S.p0.th) > 0.01)) S.moved = el;
     for (const o of U.props()) if (o.kind === 'bottle' && o.fallen && !o._bsOut) { o._bsOut = true; S.out.push(Math.min(el, LIMIT)); }
+    if (q && !q.fell && offTable(p)) q.fell = true;                // 바닥 가운데가 가장자리를 넘으면 떨어짐
     if (S.fell == null && q && q.fell) S.fell = el;
     if (S.out.length >= NB && S.done == null) S.done = S.out[NB - 1];
     // 끝나는 경우 (8.1 I): 다섯 번째 병이 떨어짐 → 완료 시간 / 로봇이 떨어짐 → 생존 시간 / 120초 → 120초 생존
@@ -417,7 +512,7 @@
         L('로봇 한 대가 병 5개를 테이블 밖으로 밀어 떨어뜨리는 시간을 잽니다 (최대 2분, 1/100초까지).', 'One robot pushes 5 bottles off the table; the time is measured (2 minutes at most, to 1/100 s).'),
         L('병: 빨간 종이를 두른 2리터 병, 모래 1kg. 위치는 로봇을 맡긴 뒤 공개되고 모든 팀이 같습니다.', 'Bottles: 2-litre bottles wrapped in red paper with 1 kg of sand. Their places are announced after impound and are the same for every team.'),
         L('로봇 위치와 방향은 심판이 알려 주며, 그 대회의 모든 타임 트라이얼에서 같습니다.', 'The judge announces the robot place and direction, the same for all Time Trials of the event.'),
-        L('테이블: 약 75 × 182 cm, 밝은 색, 바닥은 어두운 색. 정확한 크기·색·밝기·모서리 모양은 당일 공개.', 'Table: about 75 × 182 cm, light colour, dark floor. Exact size, colour, brightness and edge shape are unknown until the day.')]) +
+        L('테이블: 약 75 × 182 cm, 두께 약 4.5 cm, 밝은 색. 윗면은 어두운 바닥보다 약 12.75 cm 높아서 병도 로봇도 가장자리에서 떨어집니다. 정확한 크기·색·밝기·모서리 모양은 당일 공개.', 'Table: about 75 × 182 cm and 4.5 cm thick, light colour; its top is about 12.75 cm above a dark floor, so bottles and robots fall off the edge. Exact size, colour, brightness and edge shape are unknown until the day.')]) +
       `<b>${esc(L('출발', 'Start'))}</b>` + li([
         L('시작 버튼을 누르고 3초 동안 움직이지 않아야 합니다 (출발 과제).', 'After the start button the robot must not move for 3 seconds (Start Task).'),
         L('값은 모두 미리 프로그램에 넣어 둡니다. 테이블 위에서는 시작 버튼 하나만 누릅니다.', 'All values are pre-programmed. Only one button press on the table.')]) +
@@ -464,7 +559,7 @@
 
   // ───── 경기장 ─────
   const mat = {
-    key: KEY, label: LABEL, bs: true, w: W, h: H, raise: 45, side: 0x8d8f94, max: NB,
+    key: KEY, label: LABEL, bs: true, w: W, h: H, raise: DROP, side: 0x8d8f94, max: NB,
     get start() { const r = lay().rob; return { x: r.x, z: r.z, th: thOf(r.d) }; },
     task: () => L('병 5개를 가장 빨리 테이블 밖으로 밀어내기', 'Push the 5 bottles off the table as fast as possible'),
     draw(c) { c.fillStyle = '#e9e6dc'; c.fillRect(0, 0, W, H); },   // 밝은 색 테이블 — 선·표시 없음 (가장자리는 바닥과의 밝기 차로 찾음)
@@ -510,6 +605,6 @@
     guide() { GUIDE = !GUIDE; redraw(); },
     result: () => (S ? result() : null),
     panel, spec: () => JSON.parse(JSON.stringify(SP)), setSpec(o) { Object.assign(SP, o); saveSpec(); renderPanel(); if (S) S.frozen = null; }, calc, checks, runs: () => RUNS.slice(), clearRuns() { RUNS.length = 0; saveRuns(); renderPanel(); },
-    h2h: () => (HS && HS.o ? JSON.parse(JSON.stringify({ game: MT.game, wins: MT.wins, level: MT.level, end: HS.end, el: HS.el, moved: HS.moved, opp: { x: HS.o.x, z: HS.o.z } })) : { game: MT.game, wins: MT.wins, level: MT.level }), nextGame, newMatch, setLevel,
+    h2h: () => (HS && HS.o ? JSON.parse(JSON.stringify({ game: MT.game, wins: MT.wins, level: MT.level, end: HS.end, el: HS.el, moved: HS.moved, oppOut: HS.oppOut, opp: { x: HS.o.x, z: HS.o.z } })) : { game: MT.game, wins: MT.wins, level: MT.level }), nextGame, newMatch, setLevel,
   };
 })();
