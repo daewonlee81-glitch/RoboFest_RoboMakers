@@ -12,7 +12,7 @@
   'use strict';
   const U = window.__umc; if (!U || !U.mats) return;
   const KEY = 'bs27_tt', W = 1820, H = 750, LIMIT = 120, DELAY = 3, NB = 5;
-  const BOTTLE = { r: 54, hgt: 310, mass: 1 };           // 2리터 병: 지름 약 10.8cm, 높이 약 31cm, 모래 1kg
+  const BOTTLE = { r: 54, hgt: 310, mass: 1, fr: 0.3 };  // 2리터 병: 지름 약 10.8cm, 높이 약 31cm, 전체 약 1kg(모래 포함) · 플라스틱 테이블 위 미끄럼 마찰계수 약 0.3
   const lang = () => { try { return window.__wb.lang(); } catch (e) { return 'ko'; } };
   // 번역: 한국어 · 영어는 L(ko, en) 에 바로 쓰고, 일본어 · 중국어 · 스페인어는 영어 문장을 열쇠로 이 표에서 찾습니다 (없으면 영어).
   const TR = {
@@ -139,10 +139,19 @@
     const floor = FX.mn.children.find(c => c.isMesh && c.geometry && c.geometry.type === 'BoxGeometry' && c.position.y < -DROP && !c.userData.bsDone);
     if (floor) { floor.material.color.setHex(0x2a2c31); floor.userData.bsDone = true; }             // 어두운 바닥
   }
+  // 물리엔진 모드: 병 바닥과 테이블 사이 마찰을 0.3 으로. 엔진은 두 물체 마찰계수의 평균을 써서 테이블(0.8)과 섞이면 0.55~0.65 가 되어
+  //   1kg 병이 실제보다 2배쯤 무겁게 밀림(0.5kg 로봇은 전혀 못 밂) → 병 쪽은 "둘 중 작은 값"(Rapier CoefficientCombineRule.Min = 1)을 쓰게 함.
+  function physFix() {
+    for (const o of U.props()) {
+      if (!o.body || o.body._bsFr || !(o.kind === 'bottle' || o.kind === 'opp')) continue;
+      try { for (let i = 0; i < o.body.numColliders(); i++) { const c = o.body.collider(i); c.setFriction(o.fr != null ? o.fr : BOTTLE.fr); c.setFrictionCombineRule(1); } o.body._bsFr = true; } catch (e) { }
+    }
+  }
   function fx() {
     const m = U.mat && U.mat(), mine = !!(m && m.bs), now = performance.now();
     dressTable(mine);
     if (!mine) { FX.robot = null; return; }
+    physFix();
     const R = U.robot(), root = R && R.root, q = U.sim(), p = U.pose(), ease = s => (1 - Math.cos(Math.PI * s)) / 2, out = s => 1 - (1 - s) * (1 - s);
     if (root && q && q.fell) {
       if (!FX.robot) {
@@ -176,7 +185,7 @@
   // ───── 부문 · 제원 (수업용 간단 모형) ─────
   //   규정(BottleSumo 2027 V2)의 부문 제한으로 로봇을 검사하고, 무게·모터로 "미는 힘"과 "최고 속도"를 계산해 간단 모드의 움직임에 반영합니다.
   //   · 모터 한계 = 주행 모터 수 × 정지 토크 × (전압 ÷ 9 V) ÷ 바퀴 반지름      · 접지력 한계 = 마찰계수 0.9 × 무게 × 9.8
-  //   · 미는 힘 = 둘 중 작은 쪽. 병 하나를 미는 데 약 4.4 N (모래 1 kg, 마찰계수 0.45 로 가정) — 힘이 모자라면 로봇이 멈추고 바퀴만 헛돕니다.
+  //   · 미는 힘 = 둘 중 작은 쪽. 병 하나를 미는 데 약 2.9 N (병 약 1 kg, 플라스틱 테이블 위 마찰계수 0.3 으로 가정) — 힘이 모자라면 로봇이 멈추고 바퀴만 헛돕니다.
   //   · 최고 속도 = 무부하 회전수 × (전압 ÷ 9 V) × 바퀴 둘레. 프로그램이 이보다 빠르게 시키면 점수판에 알려 줍니다(움직임은 바꾸지 않음).
   //   모터 수치: philohome.com/motors/motorcomp.htm (9 V 실측), VEX IQ 는 제조사 사양. 실제 로봇과 다를 수 있는 추정입니다.
   const KEY2 = 'bs27_h2h', LABEL2 = 'BottleSumo 2027 · 대전 연습';
@@ -196,8 +205,9 @@
     "Run log": ["ラン記録", "运行记录", "Registro"], "Clear": ["消去", "清除", "Borrar"], "No runs yet. A run is logged when it ends.": ["まだ記録がありません。ランが終わると記録されます。", "还没有记录。运行结束后自动记录。", "Aún no hay registros. Cada prueba se anota al terminar."],
     "Last {0}: completed {1} · average completion {2} s · average bottles {3}": ["直近{0}回: 完了{1}回 · 平均完了タイム{2}秒 · 平均ボトル{3}本", "最近{0}次：完成{1}次 · 平均完成时间{2}秒 · 平均{3}瓶", "Últimas {0}: completadas {1} · media {2} s · botellas {3}"],
     "Start": ["スタート", "出发", "Salida"], "Bottles": ["ボトル", "瓶子", "Botellas"], "3 s": ["3秒", "3秒", "3 s"], "Time": ["タイム", "时间", "Tiempo"], "Setup": ["設定", "设置", "Ajuste"],
-    "A simplified classroom model — measure the real robot. Bottle: about 4.4 N each.": ["授業用の簡易モデルです。実機で測って確かめてください。ボトル1本: 約4.4 N。", "课堂用简化模型，请用真实机器人测量确认。每个瓶子约4.4 N。", "Modelo simplificado para clase: mide el robot real. Botella: unos 4,4 N."],
+    "A simplified classroom model — measure the real robot. Bottle: about 2.9 N each.": ["授業用の簡易モデルです。実機で測って確かめてください。ボトル1本: 約2.9 N。", "课堂用简化模型，请用真实机器人测量确认。每个瓶子约2.9 N。", "Modelo simplificado para clase: mide el robot real. Botella: unos 2,9 N."],
     "The programmed speed ({0} cm/s) is above this motor's top speed ({1} cm/s) — the real robot will be slower.": ["プログラムの速度({0} cm/s)がこのモーターの最高速度({1} cm/s)を超えています — 実機はもっと遅くなります。", "程序速度({0} cm/s)超过该电机的最高速度({1} cm/s) — 真实机器人会更慢。", "La velocidad programada ({0} cm/s) supera la máxima de este motor ({1} cm/s): el robot real irá más lento."],
+    "In physics-engine mode the wheels slip far more than real ones, so robots can hardly push the 1 kg bottles. Turn the physics engine off for BottleSumo.": ["物理エンジンモードでは車輪が実機よりずっと滑りやすく、1kgのボトルをほとんど押せません。ボトルスモは物理エンジンをオフにして練習してください。", "物理引擎模式下车轮比真实情况更容易打滑，几乎推不动1kg的瓶子。BottleSumo 请关闭物理引擎练习。", "En el modo de motor físico las ruedas patinan mucho más que las reales y apenas empujan las botellas de 1 kg. Para BottleSumo, desactiva el motor físico."],
     "inspection ✔": ["検査 ✔", "检查 ✔", "inspección ✔"], "inspection ✖ {0}": ["検査 ✖ {0}件", "检查 ✖ {0}项", "inspección ✖ {0}"],
     "Head-to-head practice — push the opponent off the table (2 min, best of 3)": ["対戦練習 — 相手をテーブルの外へ押し出す (2分、3ゲーム中2勝)", "对战练习 — 把对手推出桌面 (2分钟，三局两胜)", "Práctica de duelo — saca al rival de la mesa (2 min, al mejor de 3)"],
     "Game {0}": ["第{0}ゲーム", "第{0}局", "Juego {0}"], "right sides facing": ["右側を向け合う", "右侧相对", "lados derechos enfrentados"], "left sides facing": ["左側を向け合う", "左侧相对", "lados izquierdos enfrentados"], "back to back": ["背中合わせ", "背靠背", "espalda con espalda"],
@@ -226,7 +236,7 @@
     ev3M: ['EV3 미디엄 (충전지 7.4 V)', 'EV3 Medium (rechargeable 7.4 V)', 15, 260, 7.4, false],
     custom: ['사용자 지정 (Unlimited)', 'Custom (Unlimited)', 0, 0, 9, false],
   };
-  const MU = 0.9, BOTTLE_N = 0.45 * BOTTLE.mass * 9.8;       // 바퀴 마찰계수(가정) · 병 하나를 미는 힘 ≈ 4.4 N
+  const MU = 0.9, BOTTLE_N = BOTTLE.fr * BOTTLE.mass * 9.8;   // 바퀴 마찰계수(가정) · 병 하나를 미는 힘 ≈ 2.9 N
   const store = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } return null; };
   const SP = Object.assign({ div: 'sc', kg: null, motor: 'spL', n: 2, ct: 100, crpm: 200, on: true }, store('bs.spec') || {});
   if (!DIVS[SP.div]) SP.div = 'sc'; if (!MOTORS[SP.motor]) SP.motor = 'spL';
@@ -254,6 +264,12 @@
       if (ns != null) out.push({ k: 'sensor', ok: ns <= 4, text: `${L('센서', 'Sensors')} ${ns} (${L('최대', 'max')} 4)` });
     }
     return out;
+  }
+  // 물리엔진 모드 안내: 그 엔진에서는 바퀴가 실제보다 훨씬 쉽게 미끄러져(로봇 무게의 40% 정도의 힘에서 헛돎) 0.5kg 로봇이 1kg 병을 밀지 못함
+  //   (바퀴 마찰계수 · 모터 세기를 바꿔도 같음 — 엔진 쪽 한계). 수업은 기본(간단) 모드 + 아래 제원 모형으로.
+  function physNote() {
+    let on = false; try { on = !!U.sim().physics; } catch (e) { }
+    return on ? `<br><span style="font-weight:400;color:#c98a1a">${esc(L('물리엔진 모드에서는 바퀴가 실제보다 쉽게 미끄러져 1kg 병을 잘 밀지 못합니다. 보틀스모는 물리엔진을 끄고 연습하세요.', 'In physics-engine mode the wheels slip far more than real ones, so robots can hardly push the 1 kg bottles. Turn the physics engine off for BottleSumo.'))}</span>` : '';
   }
   function specLine() {
     const c = calc(), bad = checks().filter(x => !x.ok).length;
@@ -325,7 +341,7 @@
       `${esc(L('미는 힘', 'Pushing force'))} <b>${c.push.toFixed(1)} N</b> — ${esc(c.by === 'traction' ? L('접지력이 한계 — 구동 바퀴 위에 무게를 더하기', 'limited by traction — add weight over the drive wheels') : L('모터가 한계', 'limited by the motors'))}<br>` +
       `${esc(L('최고 속도', 'Top speed'))} <b>${(c.vmax / 10).toFixed(0)} cm/s</b> (${esc(L('바퀴', 'wheel'))} ${c.d.toFixed(0)} mm)</div>` +
       `<b>${esc(L('검사', 'Inspection'))} — ${esc(DIVS[SP.div][0])}</b><br>` + ck.map(x => `<span style="color:${x.ok ? '#12805c' : '#d22323'}">${x.ok ? '✔' : '✖'} ${esc(x.text)}</span>`).join('<br>') +
-      `<div style="color:#767676;margin:6px 0">${esc(L('수업용 간단 모형입니다. 실제 로봇으로 재서 확인하세요. 병 하나: 약 4.4 N.', 'A simplified classroom model — measure the real robot. Bottle: about 4.4 N each.'))}</div>` +
+      `<div style="color:#767676;margin:6px 0">${esc(L('수업용 간단 모형입니다. 실제 로봇으로 재서 확인하세요. 병 하나: 약 2.9 N.', 'A simplified classroom model — measure the real robot. Bottle: about 2.9 N each.'))}</div>` +
       `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><b>📋 ${esc(L('런 기록', 'Run log'))}</b><span><button class="small" data-a="csv"${RUNS.length ? '' : ' disabled'}>⬇ CSV</button> <button class="small" data-a="clear"${RUNS.length ? '' : ' disabled'}>${esc(L('지우기', 'Clear'))}</button></span></div>` +
       `<div style="margin:4px 0">${esc(sum)}</div>` +
       (RUNS.length ? `<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left;border-bottom:1px solid #1b2a4a"><th>#</th><th>${esc(L('출발', 'Start'))}</th><th>${esc(L('병', 'Bottles'))}</th><th>${esc(L('3초', '3 s'))}</th><th style="text-align:right">${esc(L('시간', 'Time'))}</th><th>${esc(L('설정', 'Setup'))}</th></tr></thead><tbody>` +
@@ -550,7 +566,7 @@
         `<span style="font-weight:400">${rows.join('<br>')}<br>${rec}</span>` +
         (state ? `<br><span style="font-weight:400;color:#c98a1a">${esc(state)}</span>` : '') +
         (note ? `<br><span style="font-weight:400;color:#8a94a3">${esc(note)}</span>` : '') +
-        `<br><span style="font-weight:400;color:#5b6472">${specLine()}</span>` +
+        `<br><span style="font-weight:400;color:#5b6472">${specLine()}</span>` + physNote() +
         (S.over ? `<br><span style="font-weight:400;color:#c98a1a">${esc(L('프로그램 속도({0} cm/s)가 이 모터의 최고 속도({1} cm/s)를 넘습니다 — 실제 로봇은 더 느립니다.', 'The programmed speed ({0} cm/s) is above this motor\'s top speed ({1} cm/s) — the real robot will be slower.').replace('{0}', (S.over / 10).toFixed(0)).replace('{1}', (calc().vmax / 10).toFixed(0)))}</span>` : '') + `</div>`;
       if (r.end) S.frozen = html;
       return html;
@@ -563,7 +579,7 @@
     get start() { const r = lay().rob; return { x: r.x, z: r.z, th: thOf(r.d) }; },
     task: () => L('병 5개를 가장 빨리 테이블 밖으로 밀어내기', 'Push the 5 bottles off the table as fast as possible'),
     draw(c) { c.fillStyle = '#e9e6dc'; c.fillRect(0, 0, W, H); },   // 밝은 색 테이블 — 선·표시 없음 (가장자리는 바닥과의 밝기 차로 찾음)
-    props() { return lay().b.map(([x, z], i) => ({ kind: 'bottle', shape: 'cyl', r: BOTTLE.r, hgt: BOTTLE.hgt, mass: BOTTLE.mass, color: 0xd22323, band: 0xf2f2f2, x, z, tag: String(i + 1) })); },
+    props() { return lay().b.map(([x, z], i) => ({ kind: 'bottle', shape: 'cyl', r: BOTTLE.r, hgt: BOTTLE.hgt, mass: BOTTLE.mass, fr: BOTTLE.fr, color: 0xd22323, band: 0xf2f2f2, x, z, tag: String(i + 1) })); },
     info,
   };
   U.mats[KEY] = mat;

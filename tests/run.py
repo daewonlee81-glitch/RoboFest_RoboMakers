@@ -925,14 +925,16 @@ async def t_bs_class(env):
           B.setSpec({div: 'jc', motor: 'ev3M', kg: 1.3}); a.jc = Object.fromEntries(B.checks().map(x => [x.k, x.ok])); B.setSpec({div: 'su', motor: 'custom', ct: 300, crpm: 300, n: 4, kg: 3}); a.su = B.checks().map(x => x.k);
           B.panel(); a.closed = !document.querySelector('#bsPanel'); return a; }""")
         c = o["calc"]
+        b1 = await pg.evaluate("(() => { window.__bs.setSpec({div: 'sc', kg: null, motor: 'spL', n: 2, on: true}); const c = window.__bs.calc(); return [c.kg, c.push]; })()")
+        check(b1[0] == 0.53 and b1[1] > 0.3 * 1 * 9.8 and b1[1] < 2 * 0.3 * 9.8, f"기본 로봇(0.53kg)은 1kg 병 하나(2.94 N)는 밀고 둘은 못 밀어야 함: {b1}")
         check(abs(c["motorN"] - 2 * 33.5 * 7.3 / 9 / 2.8) < 0.05 and abs(c["tractionN"] - 0.9 * 1.5 * 9.8) < 0.01 and c["by"] == "traction" and abs(c["push"] - c["tractionN"]) < 1e-6, f"제원 계산: {c}")
-        check(o["ok"] and "Senior Classic" in o["panel"] and "접지력" in o["panel"] and o["closed"], f"패널·검사: {o['panel'][:200]}")
+        check(o["ok"] and "Senior Classic" in o["panel"] and "접지력" in o["panel"] and "2.9 N" in o["panel"] and o["closed"], f"패널·검사: {o['panel'][:200]}")
         check(o["jc"] == {"size": True, "mass": False, "motor": False, "sensor": True} and o["su"] == ["size", "mass"], f"부문별 검사: {o['jc']} {o['su']}")
         notes.append("검사 ✔")
         # 2. 모형: 힘이 모자라면 병 앞에서 멈춤 / 느린 모터는 느림 / 끄면 원래대로. 런마다 기록 1줄
         lay = {"rob": {"x": -300, "z": 0, "d": 2}, "b": [[0, 0], [150, 0]] + BS_FAR[:3]}
         got = {}
-        for label, spec in [("weak", {"div": "sc", "kg": 1.5, "motor": "custom", "ct": 6, "crpm": 200, "n": 2, "on": True}), ("off", {"div": "sc", "kg": 1.5, "motor": "custom", "ct": 6, "crpm": 40, "n": 2, "on": False})]:
+        for label, spec in [("weak", {"div": "sc", "kg": 1.5, "motor": "custom", "ct": 3, "crpm": 200, "n": 2, "on": True}), ("off", {"div": "sc", "kg": 1.5, "motor": "custom", "ct": 6, "crpm": 40, "n": 2, "on": False})]:
             await pg.evaluate(BS_SETUP, [lay, [["wait", 3], ["fwd", 1500]]])
             await pg.evaluate("(s) => window.__bs.setSpec(s)", spec)
             r = (await pg.evaluate(BS_RUN, [100]))["r"]
