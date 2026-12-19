@@ -71,7 +71,7 @@
     }
     if (t.id === 'vcAdd') {
       const res = V.last; if (!res) return;
-      const r = rowOf(nameNow()), f = firstOut(res); r.cam = camInfo(); r.brain = res.team === 'ai' ? brainInfo() : '가상 팀';
+      const r = rowOf(nameNow()), f = firstOut(res); r.cam = res.team === 'ext' ? '내 프로그램의 카메라' : camInfo(); r.brain = res.team === 'ai' ? brainInfo() : res.team === 'ext' ? '내 프로그램' : '가상 팀';
       r['l' + (res.level === 2 ? 2 : 1)] = `${res.total} / ${res.max}`;
       if (f) r.first = f.sec == null ? `출력 없음 (0/${f.of}장)` : `${f.sec.toFixed(2)} (${f.n}/${f.of}장)`;
       ST.msg = `Level ${res.level} ${res.total} / ${res.max}점을 "${r.name}" 줄에 적었습니다.`; save(); return render();
